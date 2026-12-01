@@ -88,8 +88,21 @@
 | Elsevier | `10.1016/j.cej.2023.144222` | `ok, steps: 7, loaded 18/20` | **6 / 6**（`gr1…gr6` + `ga1`）✅ |
 | Springer | `10.1007/s11468-024-02246-z` | `ok, steps: 5, loaded 2/22` | **0 / 14**（`11468_2024_2246_FigN_HTML.png` 全未取到）❌ |
 
-### 限制：Springer 的懒加载图没有被滚动唤醒
+### 0.16.1 后的复测（2026-12-01 深夜，走 MCP 工具与已装版本）
 
+| 检查 | 结果 |
+|---|---|
+| `page_read(10.1002/anie.202100006, assets=true)` | `readiness.scroll = {ok, steps: 11, moved: 7648, containers: 2, loaded 24/26, pending 0}` |
+| 抓取 | 24 个图片 part，**figure part 4 个**（`anie202100006-fig-0001…0004`） |
+| `page2md` | 6 个 `assets/` 文件，Markdown 里 `![Figure 1 …]` 到 `![Figure 4 …]` 全部指向本地 |
+
+**一处更正**：0.16.1 的 CHANGELOG 曾把 12/1 的失败归因为"Edge 不自动授予升级新增的 host
+permissions"。复测证明不是——扩展详情页当时列的还是**旧的 26 家站点清单**，说明浏览器跑的是
+上一版构建（重载没落到实际加载的那份上）。权限从未被拒；重载到 0.16.1 后一次即通。
+`content_script_missing` 这条诊断仍然保留，因为它让"构建没生效"读起来像"页面没有监听者"，
+而不是"文章没有图"。
+
+## 限制：Springer 的懒加载图没有被滚动唤醒
 同一篇 Springer，滚动脚本回报成功（`steps: 5`，随后"没有容器再移动"），但 22 张图里只有 2 张完成下载，
 14 张 `loading="lazy"`、`src` 在 **`media.springernature.com`（跨域 CDN）** 的正图一张都没进来。
 尚未排除的两种解释：① 它的懒加载由别人的 IntersectionObserver 根驱动，普通 `scrollTop` 不触发；

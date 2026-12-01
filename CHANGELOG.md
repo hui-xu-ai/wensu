@@ -41,17 +41,21 @@ edited, because 0.14.16 is already published.)
 ### Fixed — "it worked here" did not survive an install
 
 0.16.0 shipped `scroll_pass` and verified it on a hand-patched install. On a released install the
-action answered `content_not_ready` on every publisher: Edge does **not** grant `host_permissions`
-added by an update — each site's switch starts off, so the content script was never injected, and
-the fail-soft path turned that into a silently figureless page. Three changes:
+action answered `content_not_ready` on every publisher, and the fail-soft path turned that into a
+silently figureless page.
+
+The cause was a stale extension: the browser was still running the previous build, and the
+extension details page listed the previous 26-site manifest — the one observable that told the two
+apart. **Not** a permission grant: a reload of an unpacked extension keeps its site access, and one
+reload after the rebuild was enough. Three changes remain worth keeping:
 
 * the worker tells the two failures apart — `content_script_missing` (no receiver at all) from
-  `content_not_ready` — and `readiness.scroll` now carries the fix: allow the site under
-  `edge://extensions → wensu bridge → 详细信息 → 站点访问权限`;
+  `content_not_ready` — and `readiness.scroll` carries the fix to look for, so a stale build reads
+  as "the page has no listener", not as "the article has no figures";
 * the injected sites are cut from all 26 curated publishers to the **eight measured to lazy-load**
-  (Wiley, Springer, Nature, ScienceDirect, ACS, RSC, MDPI, PNAS) — eight switches a reader grants
-  by hand instead of twenty-six;
-* `wensu setup` prints that granting step next to the reload reminder.
+  (Wiley, Springer, Nature, ScienceDirect, ACS, RSC, MDPI, PNAS) — narrower by measurement, not by
+  the diagnosis above;
+* `wensu setup` prints where site access lives, next to the reload reminder.
 
 `background-0.16.1.js`, as the cache-busting rule requires.
 
