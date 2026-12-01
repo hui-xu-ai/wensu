@@ -2307,7 +2307,23 @@ class ScholarService:
             )
         except (ActionError, ScholarSearchError, OSError) as error:
             reason = str(getattr(error, "code", "") or type(error).__name__)
-            return {"ok": False, "reason": reason[:120]}
+            # The extension's own wording ("Receiving end does not exist" vs "message channel
+            # closed") is what separates "no content script" from "a script that never answered",
+            # and the two need different fixes.
+            detail = getattr(error, "detail", None)
+            if isinstance(detail, dict) and detail.get("reason"):
+                reason = f"{reason}: {str(detail['reason'])[:80]}"
+            answer: dict[str, Any] = {"ok": False, "reason": reason[:160]}
+            if "content_script_missing" in reason:
+                # The one failure a reader can fix themselves, so say so instead of leaving a
+                # silently figureless page: an Edge update that adds `host_permissions` does not
+                # grant them, and the per-site switch defaults to off (2026-12-01).
+                answer["next"] = (
+                    "the extension is not allowed on this publisher yet: edge://extensions → "
+                    "wensu bridge → 详细信息 → 站点访问权限, allow this site, then read again "
+                    "with assets=true"
+                )
+            return answer
         outcome = outcomes[0] if outcomes else None
         if outcome is None or not getattr(outcome, "ok", False):
             reason = str(getattr(outcome, "error", "") or "no_outcome")

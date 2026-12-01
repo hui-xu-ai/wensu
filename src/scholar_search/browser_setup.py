@@ -78,6 +78,14 @@ def setup_browser(
             # loaded until the extension is reloaded. Saying so is the difference
             # between "upgraded" and "upgraded and actually running".
             print("assets: refreshed — reload the extension (edge://extensions → 重新加载)")
+        # Adding a site to `host_permissions` is a permission change: the browser does not grant
+        # it on update, and the extension's per-site switch starts off. Without this line a
+        # reader sees a reloaded, error-free extension that silently does nothing on the site
+        # (measured 2026-12-01, the whole point of 0.16.1).
+        print(
+            "assets: then allow the publishers under 详细信息 → 站点访问权限 — new sites are not "
+            "granted by the update, and the switch starts off"
+        )
     else:
         print(f"assets: {destination} (already matches this build)")
 

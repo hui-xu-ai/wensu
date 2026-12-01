@@ -36,6 +36,25 @@ edited, because 0.14.16 is already published.)
 
 `background-0.14.16.js`, as the cache-busting rule requires.
 
+## [0.16.1] - 2026-12-01
+
+### Fixed — "it worked here" did not survive an install
+
+0.16.0 shipped `scroll_pass` and verified it on a hand-patched install. On a released install the
+action answered `content_not_ready` on every publisher: Edge does **not** grant `host_permissions`
+added by an update — each site's switch starts off, so the content script was never injected, and
+the fail-soft path turned that into a silently figureless page. Three changes:
+
+* the worker tells the two failures apart — `content_script_missing` (no receiver at all) from
+  `content_not_ready` — and `readiness.scroll` now carries the fix: allow the site under
+  `edge://extensions → wensu bridge → 详细信息 → 站点访问权限`;
+* the injected sites are cut from all 26 curated publishers to the **eight measured to lazy-load**
+  (Wiley, Springer, Nature, ScienceDirect, ACS, RSC, MDPI, PNAS) — eight switches a reader grants
+  by hand instead of twenty-six;
+* `wensu setup` prints that granting step next to the reload reminder.
+
+`background-0.16.1.js`, as the cache-busting rule requires.
+
 ## [0.16.0] - 2026-12-01
 
 ### Added — a read can walk the article so lazily loaded figures are really requested

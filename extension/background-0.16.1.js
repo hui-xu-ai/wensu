@@ -1221,6 +1221,8 @@ async function onHostMessage(message, channel) {
       // therefore share ONE deadline: giving the full budget to each retry is what turned a
       // missing listener into `bridge.timeout` — 54 s of waiting inside a 15 s action.
       let answer = null;
+      let missing = 0;
+      let lastText = "";
       const hard = Date.now() + Math.min(budget + 1_500, 13_000);
       for (let attempt = 0; attempt < 4; attempt += 1) {
         const remaining = hard - Date.now();
@@ -1229,16 +1231,23 @@ async function onHostMessage(message, channel) {
           answer = await within(send(), remaining);
         } catch (error) {
           answer = null;
+          lastText = String((error && error.message) || error);
+          if (/Receiving end does not exist|Could not establish connection/i.test(lastText)) {
+            missing += 1;
+          }
         }
         if (answer && answer.ok === true) break;
         if (Date.now() + 600 > hard) break;
         await new Promise((resolve) => setTimeout(resolve, 400));
       }
       if (!answer) {
-        // No content script on this host (an older page, or a site outside ADR 0019): that is
-        // "nothing to scroll with", not "the page is broken". The read carries on without it.
-        throw Object.assign(new Error("content_not_ready"), {
-          detail: { url: (tab && tab.url) || "", waited_ms: budget },
+        // "No receiver" twice means the content script is not injected on this host at all —
+        // which on Edge usually means the site's access switch is off (an update that adds
+        // `host_permissions` does not grant them). Saying `content_not_ready` for that sent a
+        // whole evening of reloads in the wrong direction (2026-12-01).
+        const code = missing >= 2 ? "content_script_missing" : "content_not_ready";
+        throw Object.assign(new Error(code), {
+          detail: { url: (tab && tab.url) || "", waited_ms: budget, reason: lastText.slice(0, 160) },
         });
       }
       if (answer.ok !== true) throw new Error("scroll_failed");
