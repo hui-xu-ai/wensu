@@ -1455,6 +1455,63 @@ def _localise_images(
     return localised, copied - dropped, missing
 
 
+def _fetched_figures(source: Path) -> list[dict[str, Any]]:
+    """The figures the read wrote beside the page (`assets/index.json`, ADR 0026)."""
+
+    index = source.parent / "assets" / "index.json"
+    if not index.is_file():
+        return []
+    try:
+        entries = json.loads(index.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return []
+    return [entry for entry in entries if isinstance(entry, dict) and entry.get("file")]
+
+
+def _count_fetched(source: Path) -> int:
+    return len(_fetched_figures(source))
+
+
+def _adopt_figures(markdown: str, source: Path, out: Path) -> str:
+    """Point the Markdown at the figures the read fetched, when the page's own URL matches one.
+
+    A fetched figure is matched by file-name stem first (the page says `…-gr1.sml`, the network
+    delivered `…-gr1.jpg`) and by full URL second. Bytes are copied, never re-encoded: the digest
+    in `index.json` is what the acceptance check compares against.
+    """
+
+    entries = _fetched_figures(source)
+    if not entries:
+        return markdown
+    page_assets = source.parent / "assets"
+    by_stem: dict[str, Path] = {}
+    by_url: dict[str, Path] = {}
+    for entry in entries:
+        candidate = page_assets / str(entry.get("file") or "")
+        if not candidate.is_file():
+            continue
+        by_url[str(entry.get("url") or "")] = candidate
+        by_stem.setdefault(_stem(str(entry.get("url") or "")), candidate)
+
+    assets = out / "assets"
+
+    def rewrite(match: re.Match[str]) -> str:
+        alt, target = match.group(1), match.group(2).strip()
+        if not re.match(r"^https?://", target):
+            return match.group(0)
+        found = by_url.get(target) or by_stem.get(_stem(target))
+        if found is None:
+            return match.group(0)
+        assets.mkdir(parents=True, exist_ok=True)
+        destination = assets / found.name
+        if not _inside(assets, destination):
+            return match.group(0)
+        shutil.copy2(found, destination)
+        return f"![{alt}](assets/{destination.name})"
+
+    return re.sub(r"!\[([^\]]*)\]\(([^)]+)\)", rewrite, markdown)
+
+
 def _count_remote(markdown: str) -> int:
     """Images that still point at a publisher: nothing on disk to show offline."""
 
@@ -1982,6 +2039,8 @@ def convert(
     markdown = ""
     if body:
         markdown, copied, missing = _localise_images(body, source, out, _mhtml_parts(source))
+        markdown = _adopt_figures(markdown, source, out)
+        info["figures_fetched"] = _count_fetched(source)
         # Figures the browser captured through the debugger (ADR 0026) sit beside the page with a
         # URL → file map, because the MHTML never carried them: its `<img src>` still points at the
         # publisher's CDN. Adopting them makes the Markdown directory self-contained.

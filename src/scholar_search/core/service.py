@@ -635,6 +635,22 @@ def _home_from_state_dir(state_dir: Path) -> Path:
     return path.parent if path.name == "state" else path
 
 
+def _figure_suffix(url: str, mime: str) -> str:
+    """A file extension for a figure: the URL's own when it has a sane one, else the MIME type."""
+
+    suffix = Path(re.sub(r"[?#].*$", "", url)).suffix.lower()
+    if re.fullmatch(r"\.[a-z0-9]{2,5}", suffix or ""):
+        return suffix
+    return {
+        "image/jpeg": ".jpg",
+        "image/png": ".png",
+        "image/webp": ".webp",
+        "image/gif": ".gif",
+        "image/svg+xml": ".svg",
+        "image/avif": ".avif",
+    }.get(mime.lower(), ".bin")
+
+
 class ScholarService:
     def __init__(
         self,
@@ -1658,6 +1674,13 @@ class ScholarService:
                     Path(str(open_tab.get("path") or "")).unlink()
 
             navigation_actions = () if resume else article_navigation(self, target, publisher)
+            if assets and navigation_actions:
+                # ADR 0026: the figure session has to be attached *before* the navigation, so the
+                # flag rides on the goto itself rather than on a separate action. Set here rather
+                # than in `page_nav` because the installed build may replace that module.
+                navigation_actions = (
+                    Action("goto", {**navigation_actions[0].params, "assets": True}),
+                )
             try:
                 outcomes = (
                     ()
@@ -1808,7 +1831,9 @@ class ScholarService:
                     time.sleep(min(2.5, 0.3 * pending))
             try:
                 saved = self._snapshot_locked(
-                    tab="work", tab_id=navigation_tab if isinstance(navigation_tab, int) else None
+                    tab="work",
+                    tab_id=navigation_tab if isinstance(navigation_tab, int) else None,
+                    assets=assets,
                 )
             except ActionError as error:
                 # ADR 0031: a capture that did not come back is `capture` / `capture_unconfirmed`,
@@ -1849,7 +1874,7 @@ class ScholarService:
                     ),
                     spec,
                 )
-                retry = self._snapshot_locked(tab="work")
+                retry = self._snapshot_locked(tab="work", assets=assets)
                 retry_probe = _classify_saved(retry, url=final_url)
                 if retry_probe.get("status") == "ok":
                     # The second look wins, so the first one is inspection debris: delete it
@@ -2054,6 +2079,10 @@ class ScholarService:
                 # "the page was ready" from "we captured anyway" without guessing.
                 "readiness": readiness,
                 "mhtml_path": str(readable),
+                # ADR 0026: the figure bytes the network delivered during this navigation, already
+                # written beside the page. `None` when the read did not ask for them, so "off" and
+                # "asked but nothing came" stay distinguishable.
+                "figures": saved.get("figures"),
                 # Which tab and which navigation produced this capture (ADR 0030).
                 "tab_id": last.get("tab_id"),
                 "navigation_id": read_nav or None,
@@ -2612,7 +2641,78 @@ class ScholarService:
                 return {**saved, "path": str(published), "capture_sha256": digest}
             return saved
 
-    def _snapshot_locked(self, *, tab: str = "active", tab_id: int | None = None) -> dict[str, Any]:
+    def _write_figures(
+        self,
+        adapter: Any,
+        page_dir: Path,
+        figures: list[dict[str, Any]],
+        error: str = "",
+    ) -> dict[str, Any]:
+        """ADR 0026: write the figure bytes the network already delivered, beside the page.
+
+        Each figure travels as its own `snapshot` token and comes back in the same 192 KiB slices
+        the page bytes use — the frame is 2 MB, which a figure alone can exceed. A figure that
+        cannot be read is named in `skipped`: "not saved" must never read as "no figures here".
+        """
+
+        assets_dir = page_dir / "assets"
+        index: list[dict[str, Any]] = []
+        skipped: list[dict[str, str]] = []
+        total = 0
+        for number, figure in enumerate(figures, start=1):
+            token = str(figure.get("token") or "")
+            url = str(figure.get("url") or "")
+            mime = str(figure.get("mime") or "")
+            if not token:
+                skipped.append({"url": url, "reason": "no_token"})
+                continue
+            try:
+                first = adapter.execute(
+                    Action("snapshot", {"token": token, "offset": 0}),
+                    timeout_ms=config.snapshot_timeout_ms(),
+                )
+                if not first.ok:
+                    raise ActionError(
+                        str(first.error or "snapshot.chunk"),
+                        verb="snapshot",
+                        code=str(first.error or "snapshot.chunk"),
+                    )
+                payload = self._collect_chunks(adapter, dict(first.data))
+            except (ActionError, ScholarSearchError, OSError):
+                skipped.append({"url": url, "reason": "no_body"})
+                continue
+            if not payload:
+                skipped.append({"url": url, "reason": "no_body"})
+                continue
+            name = f"figure-{number:02d}{_figure_suffix(url, mime)}"
+            assets_dir.mkdir(parents=True, exist_ok=True)
+            (assets_dir / name).write_bytes(payload)
+            total += len(payload)
+            index.append(
+                {
+                    "n": number,
+                    "url": url,
+                    "file": name,
+                    "mime": mime,
+                    "bytes": len(payload),
+                    "sha256": hashlib.sha256(payload).hexdigest(),
+                }
+            )
+        if index:
+            (assets_dir / "index.json").write_text(
+                json.dumps(index, ensure_ascii=False, indent=2), encoding="utf-8"
+            )
+        return {
+            "saved": len(index),
+            "bytes": total,
+            "dir": str(assets_dir) if index else "",
+            "skipped": skipped,
+            "reason": error,
+        }
+
+    def _snapshot_locked(
+        self, *, tab: str = "active", tab_id: int | None = None, assets: bool = False
+    ) -> dict[str, Any]:
         """`snapshot` without taking the browser lock — for a caller already holding it.
 
         The bytes travel as base64 chunks over the bridge and the *kernel* writes the file.
@@ -2631,6 +2731,9 @@ class ScholarService:
         # from a different one. The extension falls back to its own choice if that tab is gone.
         if isinstance(tab_id, int):
             params["tab_id"] = tab_id
+        # ADR 0026: ask for the figure bytes the network already delivered, alongside the page.
+        if assets:
+            params["assets"] = True
         action = Action("snapshot", params) if params else Action("snapshot")
         first = adapter.execute(action, timeout_ms=config.snapshot_timeout_ms())
         if not first.ok:
@@ -2696,6 +2799,13 @@ class ScholarService:
             "bytes": len(payload),
             **meta,
         }
+        if assets:
+            result["figures"] = self._write_figures(
+                adapter,
+                staged.parent,
+                list(data.get("figures") or []),
+                str(data.get("figures_error") or ""),
+            )
         # ADR 0030: which tab and which navigation these bytes came from. Dropped here once, and
         # the capture then looked "absent" no matter what the worker reported.
         if isinstance(data.get("tab_id"), int):

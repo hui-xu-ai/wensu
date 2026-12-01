@@ -49,6 +49,10 @@ ALLOWED_KEYS: dict[str, frozenset[str]] = {
             "dwell_ms",
             "keep",
             "tab_id",
+            # ADR 0026 (reinstated): attach the debugger before this navigation and read the image
+            # bodies the browser downloads during it. Off by default; the capture reports what it
+            # saved and what it could not.
+            "assets",
             *_GOTO_HALT_KEYS,
         }
     ),
@@ -71,8 +75,9 @@ ALLOWED_KEYS: dict[str, frozenset[str]] = {
     "scroll_pass": frozenset({"tab", "tab_id", "budget_ms"}),
     "sleep": frozenset({"ms"}),
     # No parameters for a capture; `token`/`offset` read the bytes back in chunks, because
-    # the browser's download manager blocks every `.mhtml` it writes (ADR 0018).
-    "snapshot": frozenset({"token", "offset", "tab", "tab_id", "mode", "observe_ms"}),
+    # the browser's download manager blocks every `.mhtml` it writes (ADR 0018). `assets` asks
+    # for the figure bytes collected during the navigation, each under its own token.
+    "snapshot": frozenset({"token", "offset", "tab", "tab_id", "mode", "observe_ms", "assets"}),
     # Waiting for a person: the markers to watch for and the two budgets. Nothing here makes a
     # request — the extension polls `tabs.get().title` (ADR 0027).
     "await_gate_clear": frozenset({"halt_titles", "halt_url_markers", "timeout_ms", "poll_ms"}),
