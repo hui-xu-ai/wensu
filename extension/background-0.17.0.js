@@ -191,6 +191,10 @@ function waitNavigated(tabId, fromUrl, domains, timeoutMs = 10_000) {
 // cached here and read back by the kernel over the bridge, a chunk per round trip.
 const CHUNK_BYTES = 192 * 1024;
 const captures = new Map();
+// Why the figure session could not be opened for the navigation in flight (ADR 0026). Carried to
+// the capture so the answer can say "no figures because the debugger was refused" instead of
+// letting a missing figure read as an article without figures.
+let lastFigureError = "";
 // The last navigation this worker issued in each tab (ADR 0030). A capture can then say which
 // navigation it followed, so "did I capture the page I just navigated to" stops being a guess.
 const tabNavigation = new Map();
@@ -216,6 +220,118 @@ function sliceChunk(capture, offset) {
   const slice = capture.bytes.subarray(start, end);
   if (end >= capture.bytes.length) captures.delete(capture.token);
   return bytesToBase64(slice);
+}
+
+// ----------------------------------------------------------------- CDP figures (ADR 0026)
+//
+// `pageCapture` carries only what the renderer decoded, so figures below the fold are missing
+// (measured 2026-12-01: 1 of 7 on one Springer article, 0 of 14 on another). The bytes the browser
+// already downloaded are readable through the protocol the DevTools Network panel uses. Nothing
+// here asks the site for anything: the attach happens *before* the navigation, only image
+// responses are read, and the session is always detached — a `finally` plus a watchdog, because a
+// "being debugged" notice that outlives the read is a visible lie.
+const MAX_FIGURES = 12;
+const MAX_FIGURE_BYTES = 1_200_000;
+const MAX_FIGURES_TOTAL = 8_000_000;
+const MIN_FIGURE_BYTES = 4_000;
+const CDP_VERSION = "1.3";
+const figureSessions = new Map();
+
+async function detachFigures(tabId) {
+  const session = figureSessions.get(tabId);
+  if (!session) return;
+  figureSessions.delete(tabId);
+  if (session.timer) clearTimeout(session.timer);
+  if (session.listener) {
+    try {
+      chrome.debugger.onEvent.removeListener(session.listener);
+    } catch (error) {
+      /* the debugger is already gone */
+    }
+  }
+  try {
+    await chrome.debugger.detach({ tabId });
+  } catch (error) {
+    /* detaching what is not attached is not an error worth reporting */
+  }
+}
+
+async function attachFigures(tabId) {
+  if (!chrome.debugger || typeof chrome.debugger.attach !== "function") {
+    throw new Error("debugger_unavailable");
+  }
+  // Never two sessions on one tab: a second attach throws, and a stale one would keep the
+  // "being debugged" notice alive after the read that opened it.
+  await detachFigures(tabId);
+  await chrome.debugger.attach({ tabId }, CDP_VERSION);
+  const seen = new Map();
+  const listener = (source, method, params) => {
+    if (!source || source.tabId !== tabId || method !== "Network.responseReceived") return;
+    const response = (params && params.response) || {};
+    const mime = String(response.mimeType || "");
+    const status = Number(response.status) || 0;
+    if (String((params && params.type) || "") !== "Image") return;
+    if (!/^image\//i.test(mime) || status < 200 || status >= 300) return;
+    if (/^urn:/i.test(String(response.url || ""))) return;
+    seen.set(params.requestId, { url: String(response.url || ""), mime, status });
+  };
+  chrome.debugger.onEvent.addListener(listener);
+  await chrome.debugger.sendCommand(
+    { tabId },
+    "Network.enable",
+    { maxTotalBufferSize: 16_000_000, maxResourceBufferSize: 4_000_000 },
+  );
+  const timer = setTimeout(() => {
+    void detachFigures(tabId);
+  }, 120_000);
+  figureSessions.set(tabId, { seen, listener, timer });
+  return seen;
+}
+
+function bytesOf(body, base64Encoded) {
+  const text = typeof body === "string" ? body : "";
+  if (!text) return null;
+  if (base64Encoded) {
+    try {
+      const binary = atob(text);
+      const bytes = new Uint8Array(binary.length);
+      for (let i = 0; i < binary.length; i += 1) bytes[i] = binary.charCodeAt(i);
+      return bytes;
+    } catch (error) {
+      return null;
+    }
+  }
+  // Not base64: the body is text. Encoding it back is the only faithful thing left, and for an
+  // image it should never happen.
+  return new TextEncoder().encode(text);
+}
+
+async function collectFigures(tabId) {
+  const session = figureSessions.get(tabId);
+  if (!session) return [];
+  const figures = [];
+  let total = 0;
+  for (const [requestId, info] of session.seen) {
+    if (figures.length >= MAX_FIGURES) break;
+    let payload = null;
+    try {
+      payload = await chrome.debugger.sendCommand(
+        { tabId },
+        "Network.getResponseBody",
+        { requestId },
+      );
+    } catch (error) {
+      // The body was evicted before it was read; the next request may still have its own.
+      continue;
+    }
+    const bytes = bytesOf(payload && payload.body, payload && payload.base64Encoded);
+    if (!bytes || bytes.length < MIN_FIGURE_BYTES) continue;
+    if (bytes.length > MAX_FIGURE_BYTES) continue;
+    if (total + bytes.length > MAX_FIGURES_TOTAL) break;
+    total += bytes.length;
+    figures.push({ url: info.url, mime: info.mime, bytes });
+  }
+  return figures;
 }
 
 let port = null;let boundTabId = null;
@@ -865,6 +981,39 @@ async function onHostMessage(message, channel) {
 
       const blob = await chrome.pageCapture.saveAsMHTML({ tabId: tab.id });
       const bytes = new Uint8Array(await blob.arrayBuffer());
+      // Figures the network already delivered travel as their own tokens: the page's first chunk
+      // owns the 2 MB frame, and a figure read back in 192 KiB slices is the same path the page
+      // bytes use (no new transport).
+      let figures = [];
+      let figureError = lastFigureError;
+      if (params.assets === true) {
+        if (figureSessions.has(tab.id)) {
+          try {
+            const collected = await collectFigures(tab.id);
+            figures = collected.map((figure) => {
+              const token = `${Date.now().toString(36)}${Math.random().toString(36).slice(2, 10)}`;
+              captures.set(token, {
+                token,
+                bytes: figure.bytes,
+                url: figure.url,
+                title: "",
+                captchaVisible: false,
+                tabId: tab.id,
+              });
+              setTimeout(() => captures.delete(token), 120_000);
+              return { url: figure.url, mime: figure.mime, total: figure.bytes.length, token };
+            });
+          } catch (error) {
+            figureError = String((error && error.message) || error).slice(0, 120);
+          } finally {
+            // The notice must not outlive the capture that opened it.
+            await detachFigures(tab.id);
+          }
+        } else if (!figureError) {
+          figureError = "debugger_not_attached";
+        }
+        lastFigureError = "";
+      }
       // A challenge page is the one thing this verb must not hand back as if it were the
       // article. Reading the flag costs one message at most and lets the caller say
       // "stop, solve it yourself" instead of summarising a captcha.
@@ -898,6 +1047,9 @@ async function onHostMessage(message, channel) {
           // that followed a *different* navigation is not this read's page.
           tab_id: tab.id,
           ...(tabNavigation.has(tab.id) ? { navigation_id: tabNavigation.get(tab.id) } : {}),
+          ...(params.assets === true
+            ? { figures, ...(figureError ? { figures_error: figureError } : {}) }
+            : {}),
         },
       });
       return;
@@ -1030,6 +1182,17 @@ async function onHostMessage(message, channel) {
         // 2026-11-26, R31-01: two accepted updates, 300 ms apart, one `goto` in the audit log).
         let issued = false;
         const navigate = async () => {
+          // ADR 0026: attach *before* the navigation. `Network.getResponseBody` only knows
+          // requests made while attached, so attaching afterwards is attaching to nothing.
+          if (params.assets === true) {
+            try {
+              await attachFigures(tab.id);
+            } catch (error) {
+              // No debugger permission, or another debugger owns the tab: the read goes on
+              // without figures, and the answer says so rather than pretending there were none.
+              lastFigureError = String((error && error.message) || error).slice(0, 120);
+            }
+          }
           await chrome.tabs.update(tab.id, { url: params.url });
           // Only now is the navigation really on its way: a rejected update threw above.
           issued = true;

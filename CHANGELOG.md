@@ -4,6 +4,26 @@ All notable changes to this project are documented here.
 Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 Versioning: [Semantic Versioning](https://semver.org/).
 
+## [0.17.0] - 2026-12-01
+
+### Added — 抓图回到 CDP 读网络层，基准是 0.15.0
+
+`page_read(assets=true)` 现在让扩展在**导航之前** attach `debugger`，收 `Network.responseReceived`
+里的图片响应，再用 `Network.getResponseBody` 取**网络已下载的字节**，按 token 分片回传，内核写入
+`pages/<DOI>/assets/figure-NN.<ext>` + `index.json`（含 sha256），`page2md` 把 Markdown 指向本地文件。
+
+- 上限沿用 ADR 0026：12 张 / 单张 1.2 MB / 合计 8 MB；跳过 <4 KB 信标与 `urn:` 公式图。
+- `finally` 必 `detach` + 120 s 看门狗；`assets` 默认关闭。
+- 答案新增 `figures: {saved, bytes, dir, skipped, reason}`，`None` 表示本次没要求抓图——
+  "关掉了"和"要了但没有"必须可区分。
+- 扩展新增 `debugger` 权限（见 ADR 0032）。
+
+0.16.x 的"滚动催图 + MHTML"路线作废：同机实测 Springer 0/7、Elsevier 7/7、Wiley 4/4，
+根因是 `pageCapture` 只带渲染进程已解码的资源。那套实现与实测数据存放在私库
+`D:\Python\DeepSeek\Private\wensu-scroll-fallback\`，仅作开发记忆。
+
+`background-0.17.0.js`（缓存破坏规则要求文件名带版本）。
+
 ## [0.14.16] - 2026-11-25
 
 ### Removed — the experimental figures feature and every permission it needed

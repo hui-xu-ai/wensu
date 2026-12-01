@@ -1194,6 +1194,84 @@ def _inside(base: Path, candidate: Path) -> bool:
     return True
 
 
+def _fetched_figures(source: Path) -> list[dict[str, Any]]:
+    """The figures the read wrote beside the page (`assets/index.json`, ADR 0026)."""
+
+    index = source.parent / "assets" / "index.json"
+    if not index.is_file():
+        return []
+    try:
+        entries = json.loads(index.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return []
+    if not isinstance(entries, list):
+        return []
+    return [entry for entry in entries if isinstance(entry, dict) and entry.get("file")]
+
+
+def _count_fetched(source: Path) -> int:
+    return len(_fetched_figures(source))
+
+
+def _stem_of(target: str) -> str:
+    """The file-name stem a URL and its stored copy share (`…/fig-3` for both)."""
+
+    name = re.sub(r"[?#].*$", "", target).rsplit("/", 1)[-1]
+    name = re.sub(r"\.(?:png|jpe?g|webp|gif|svg|avif|bmp)$", "", name, flags=re.IGNORECASE)
+    return re.sub(r"[^0-9a-z]+", "", name.casefold())
+
+
+def _adopt_figures(markdown: str, source: Path, out: Path) -> str:
+    """Point the Markdown at the figures the read fetched, when the page's own URL matches one.
+
+    A fetched figure is matched by full URL first and by file-name stem second — a size variant
+    (`…-g001-550.webp`) shares the stem of the original the page references. Bytes are copied,
+    never re-encoded: the digest in `index.json` is what the acceptance check compares against.
+    """
+
+    entries = _fetched_figures(source)
+    if not entries:
+        return markdown
+    page_assets = source.parent / "assets"
+    by_url: dict[str, Path] = {}
+    by_stem: dict[str, Path] = {}
+    for entry in entries:
+        candidate = page_assets / str(entry.get("file") or "")
+        if not candidate.is_file():
+            continue
+        url = str(entry.get("url") or "")
+        by_url[url] = candidate
+        stem = _stem_of(url)
+        if stem:
+            by_stem.setdefault(stem, candidate)
+
+    assets = out / "assets"
+
+    def rewrite(match: re.Match[str]) -> str:
+        alt, target = match.group(1), match.group(2).strip()
+        if not re.match(r"^https?://", target):
+            return match.group(0)
+        stem = _stem_of(target)
+        found = by_url.get(target) or by_stem.get(stem)
+        if found is None and stem:
+            # A size variant appends the width to the stem (`…Fig1_HTML-550.webp`), so the page's
+            # address is the stored figure's stem plus digits — not a different figure.
+            for known, candidate in by_stem.items():
+                if known and stem.startswith(known) and stem[len(known) :].isdigit():
+                    found = candidate
+                    break
+        if found is None:
+            return match.group(0)
+        assets.mkdir(parents=True, exist_ok=True)
+        destination = assets / found.name
+        if not _inside(assets, destination):
+            return match.group(0)
+        shutil.copy2(found, destination)
+        return f"![{alt}](assets/{destination.name})"
+
+    return re.sub(r"!\[([^\]]*)\]\(([^)]+)\)", rewrite, markdown)
+
+
 def _localise_images(
     markdown: str,
     source: Path,
@@ -1750,6 +1828,8 @@ def convert(
         # Figures the browser captured through the debugger (ADR 0026) sit beside the page with a
         # URL → file map, because the MHTML never carried them: its `<img src>` still points at the
         # publisher's CDN. Adopting them makes the Markdown directory self-contained.
+        markdown = _adopt_figures(markdown, source, out)
+        info["figures_fetched"] = _count_fetched(source)
         info["images_copied"] = copied
         info["images_missing"] = missing
     title = info.get("title") or source.stem
