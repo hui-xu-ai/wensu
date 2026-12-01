@@ -1799,6 +1799,13 @@ class ScholarService:
                 readiness["scroll"] = self._scroll_pass(
                     spec, navigation_tab if isinstance(navigation_tab, int) else None
                 )
+                # Images the walk triggered are still in flight when it returns (`pending`). The
+                # capture can only carry what has arrived, and waiting costs nothing but wall
+                # time — no action, no quota (measured on Springer: 9 of 14 figures pending when
+                # the scroll pass came back).
+                pending = readiness["scroll"].get("pending")
+                if isinstance(pending, int) and pending > 0:
+                    time.sleep(min(2.5, 0.3 * pending))
             try:
                 saved = self._snapshot_locked(
                     tab="work", tab_id=navigation_tab if isinstance(navigation_tab, int) else None
@@ -2296,55 +2303,63 @@ class ScholarService:
         params: dict[str, Any] = {"tab": "work", "budget_ms": 10_000}
         if isinstance(tab_id, int):
             params["tab_id"] = tab_id
-        try:
-            outcomes = self._run(
-                Plan(
-                    channel=getattr(spec, "name", "page:read"),
-                    purpose="detail",
-                    actions=(Action("scroll_pass", params),),
-                ),
-                spec,
+
+        def once() -> dict[str, Any]:
+            try:
+                outcomes = self._run(
+                    Plan(
+                        channel=getattr(spec, "name", "page:read"),
+                        purpose="detail",
+                        actions=(Action("scroll_pass", params),),
+                    ),
+                    spec,
+                )
+            except (ActionError, ScholarSearchError, OSError) as error:
+                reason = str(getattr(error, "code", "") or type(error).__name__)
+                # The extension's own wording ("Receiving end does not exist" vs "message channel
+                # closed") is what separates "no listener" from "a script that never answered".
+                detail = getattr(error, "detail", None)
+                if isinstance(detail, dict) and detail.get("reason"):
+                    reason = f"{reason}: {str(detail['reason'])[:80]}"
+                return {"ok": False, "reason": reason[:160]}
+            outcome = outcomes[0] if outcomes else None
+            if outcome is None or not getattr(outcome, "ok", False):
+                reason = str(getattr(outcome, "error", "") or "no_outcome")
+                return {"ok": False, "reason": reason[:160]}
+            data = getattr(outcome, "data", None) or {}
+            return {
+                "ok": True,
+                **{
+                    key: data[key]
+                    for key in (
+                        "steps",
+                        "moved",
+                        "containers",
+                        "images",
+                        "loaded",
+                        "pending",
+                        "elapsed_ms",
+                    )
+                    if key in data
+                },
+            }
+
+        answer = once()
+        if not answer.get("ok") and "content_not_ready" in str(answer.get("reason", "")):
+            # `content/scroll.js` is injected at `document_idle`. On a slow page the first message
+            # can arrive before the listener exists, and the worker gives up after a couple of
+            # hundred milliseconds of retries (measured on Springer: 832 ms of readiness, then no
+            # listener). Waiting here is cheap — no action, no quota — and the second attempt
+            # usually lands.
+            time.sleep(1.5)
+            answer = once()
+        if not answer.get("ok") and "content_script_missing" in str(answer.get("reason", "")):
+            answer["next"] = (
+                "the extension is not answering on this publisher: reload it (edge://extensions → "
+                "wensu bridge → 重新加载) and check 详细信息 → 站点访问权限, then read again with "
+                "assets=true"
             )
-        except (ActionError, ScholarSearchError, OSError) as error:
-            reason = str(getattr(error, "code", "") or type(error).__name__)
-            # The extension's own wording ("Receiving end does not exist" vs "message channel
-            # closed") is what separates "no content script" from "a script that never answered",
-            # and the two need different fixes.
-            detail = getattr(error, "detail", None)
-            if isinstance(detail, dict) and detail.get("reason"):
-                reason = f"{reason}: {str(detail['reason'])[:80]}"
-            answer: dict[str, Any] = {"ok": False, "reason": reason[:160]}
-            if "content_script_missing" in reason:
-                # The one failure a reader can fix themselves, so say so instead of leaving a
-                # silently figureless page: an Edge update that adds `host_permissions` does not
-                # grant them, and the per-site switch defaults to off (2026-12-01).
-                answer["next"] = (
-                    "the extension is not allowed on this publisher yet: edge://extensions → "
-                    "wensu bridge → 详细信息 → 站点访问权限, allow this site, then read again "
-                    "with assets=true"
-                )
-            return answer
-        outcome = outcomes[0] if outcomes else None
-        if outcome is None or not getattr(outcome, "ok", False):
-            reason = str(getattr(outcome, "error", "") or "no_outcome")
-            return {"ok": False, "reason": reason[:120]}
-        data = getattr(outcome, "data", None) or {}
-        return {
-            "ok": True,
-            **{
-                key: data[key]
-                for key in (
-                    "steps",
-                    "moved",
-                    "containers",
-                    "images",
-                    "loaded",
-                    "pending",
-                    "elapsed_ms",
-                )
-                if key in data
-            },
-        }
+        return answer
 
     def _observe_before_capture(
         self,

@@ -77,6 +77,27 @@
       if (!pending.length) break;
       await sleep(150);
     }
+    // Walking the containers is not enough on every shell: Springer's figures sit below a column
+    // that moves only a little per step, and after four steps nothing was moving while twelve
+    // images had never been requested. Asking each still-unloaded image to come into view is the
+    // direct form of the same request — no page edit, no extra request beyond what the page
+    // already declares for that image.
+    let pulled = 0;
+    for (const image of Array.from(document.images || [])) {
+      if (image.complete || Date.now() >= started + budget) continue;
+      try {
+        image.scrollIntoView({ block: "center" });
+        pulled += 1;
+        await sleep(120);
+      } catch (error) {
+        /* a detached image is not worth failing the pass over */
+      }
+    }
+    const afterPull = Date.now() + Math.min(2000, Math.max(0, started + budget - Date.now()));
+    while (Date.now() < afterPull) {
+      if (!Array.from(document.images || []).some((image) => !image.complete)) break;
+      await sleep(150);
+    }
     const pending = Array.from(document.images || []).filter((image) => !image.complete).length;
 
     for (const [target, top] of topOf) {
@@ -97,6 +118,7 @@
       images: (document.images || []).length,
       loaded_before: before,
       loaded: loadedImages(),
+      pulled,
       pending,
       elapsed_ms: Date.now() - started,
     };
