@@ -11,7 +11,7 @@ const PROTOCOL_VERSION = 1;
 // at the browser — for `wait_for` that was a whole release, because the content script is only
 // injected into the two channels' domains (audit 2026-11-26, F08). The host refuses such a plan
 // before it navigates.
-const CAPABILITIES = ["goto", "snapshot", "sleep", "await_gate_clear"];
+const CAPABILITIES = ["goto", "snapshot", "sleep", "await_gate_clear", "scroll_pass"];
 // Optional protocol features this worker understands, by name and version. The kernel enables
 // them only when the running worker names them here (docs/protocol-lease.md §8).
 const FEATURES = {
@@ -20,6 +20,9 @@ const FEATURES = {
   // ADR 0031: `snapshot(mode=observe)` watches tab metadata and produces no bytes.
   readiness_observe: 1,
   capture_receipts: 1,
+  // ADR 0032: `scroll_pass` walks the article once so `loading="lazy"` figures are requested
+  // before the capture. A worker without it simply never sees the action.
+  scroll_pass: 1,
 };
 // Verbs that need `content/actions.js`, which the manifest injects into the channels' domains
 // (and nowhere else). Advertising them for a publisher page is what made `wait_for` a phantom.
@@ -1201,6 +1204,49 @@ async function onHostMessage(message, channel) {
       return reply({ ok: true, data: {}, duration_ms: Date.now() - began, url: current.url });
     }
 
+    // ADR 0032: walk the article once so `loading="lazy"` figures are actually requested before
+    // the capture. The page scrolls itself — no request is invented and no DOM is edited.
+    if (action === "scroll_pass") {
+      const tab = await replyTab(params, domains);
+      if (!tab || !tab.id) throw new Error("no_active_tab");
+      const began = Date.now();
+      const budget = Math.min(
+        Math.max(Number(params && params.budget_ms) || 6_000, 1_000),
+        12_000,
+      );
+      const send = () =>
+        chrome.tabs.sendMessage(tab.id, { type: "scroll_pass", budget_ms: budget });
+      // The content script is injected at `document_idle` and its file is cached by the browser;
+      // a first message can arrive before it is listening, which rejects at once. All attempts
+      // therefore share ONE deadline: giving the full budget to each retry is what turned a
+      // missing listener into `bridge.timeout` — 54 s of waiting inside a 15 s action.
+      let answer = null;
+      const hard = Date.now() + Math.min(budget + 1_500, 13_000);
+      for (let attempt = 0; attempt < 4; attempt += 1) {
+        const remaining = hard - Date.now();
+        if (remaining < 600) break;
+        try {
+          answer = await within(send(), remaining);
+        } catch (error) {
+          answer = null;
+        }
+        if (answer && answer.ok === true) break;
+        if (Date.now() + 600 > hard) break;
+        await new Promise((resolve) => setTimeout(resolve, 400));
+      }
+      if (!answer) {
+        // No content script on this host (an older page, or a site outside ADR 0019): that is
+        // "nothing to scroll with", not "the page is broken". The read carries on without it.
+        throw Object.assign(new Error("content_not_ready"), {
+          detail: { url: (tab && tab.url) || "", waited_ms: budget },
+        });
+      }
+      if (answer.ok !== true) throw new Error("scroll_failed");
+      return reply({ ok: true, data: answer, duration_ms: Date.now() - began, url: tab.url });
+    }
+
+    // The old fixed pause is still here for callers that want it, but a page that renders late
+    // is better handled by `snapshot(mode=observe)` (ADR 0031).
     // document_idle injection can lag behind a navigation. A fixed 6 x 300 ms gave
     // a slow page 1.8 s and then declared the extension broken; back off instead.
     //

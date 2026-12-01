@@ -65,6 +65,10 @@ ALLOWED_KEYS: dict[str, frozenset[str]] = {
     "read_html": frozenset(),
     "read_text": frozenset({"selector", "mode"}),
     "scroll": frozenset({"to", "by"}),
+    # ADR 0032: walk the article once so `loading="lazy"` figures are requested before the
+    # capture. It changes nothing about the page — it scrolls it — so the only parameters are
+    # which tab and how long to walk for.
+    "scroll_pass": frozenset({"tab", "tab_id", "budget_ms"}),
     "sleep": frozenset({"ms"}),
     # No parameters for a capture; `token`/`offset` read the bytes back in chunks, because
     # the browser's download manager blocks every `.mhtml` it writes (ADR 0018).

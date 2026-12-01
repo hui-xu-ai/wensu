@@ -860,6 +860,7 @@ def build_server(service: ScholarService) -> FastMCP:
         refresh: bool = False,
         view: str = "landing",
         resume_job_id: str = "",
+        assets: bool = False,
     ) -> dict[str, Any]:
         """Open a publisher article page and say whether it holds the full text.
 
@@ -891,6 +892,14 @@ def build_server(service: ScholarService) -> FastMCP:
           the captured page names a different DOI than the one requested (the tab moved between
           the navigation and the capture). Nothing was kept.
 
+        `assets: true` walks the article once before the capture, so figures the page loads
+        lazily (below the fold, `loading="lazy"`) are actually requested and land inside the
+        capture: `pageCapture` only carries what the renderer already has, which is why a fresh
+        read of one Wiley article held 1 of its 12 figures (ADR 0032). It adds no navigation and
+        costs no quota, about 1–7 s of wall time. A worker without the `scroll_pass` capability
+        answers `readiness.scroll.reason` instead of failing the read, and figures that still did
+        not load are named by `page2md` in its "still a link" warning.
+
         Nothing is clicked or typed, and a page that only shows a preview is reported as
         such rather than passed off as the article.
 
@@ -907,7 +916,12 @@ def build_server(service: ScholarService) -> FastMCP:
 
         try:
             return service.read_page(
-                url=url, doi=doi, refresh=refresh, view=view, resume_job_id=resume_job_id
+                url=url,
+                doi=doi,
+                refresh=refresh,
+                view=view,
+                resume_job_id=resume_job_id,
+                assets=assets,
             )
         except (RiskBlocked, ScholarSearchError, OSError, ValueError) as error:
             return _payload(error)

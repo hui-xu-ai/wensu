@@ -539,7 +539,15 @@ def _page_spec(publisher: Publisher) -> ChannelSpec:
         schema_version=1,
         min_core=__version__,
         domains=(*publisher.hosts(), "doi.org"),
-        verbs=("goto", "read_html", "wait_for", "sleep", "snapshot", "await_gate_clear"),
+        verbs=(
+            "goto",
+            "read_html",
+            "wait_for",
+            "sleep",
+            "snapshot",
+            "await_gate_clear",
+            "scroll_pass",
+        ),
         capabilities=(),
     )
     return ChannelSpec(name=manifest.channel, site_version="v1", manifest=manifest, package="")
@@ -1352,6 +1360,7 @@ class ScholarService:
         refresh: bool = False,
         view: str = "landing",
         resume_job_id: str = "",
+        assets: bool = False,
     ) -> dict[str, Any]:
         """`_read_page`, plus the one field a caller should branch on: `full_text`.
 
@@ -1389,7 +1398,7 @@ class ScholarService:
                 )
             return self._resume_page(resume)
         job_id = uuid.uuid4().hex[:12]
-        answer = self._read_page(url=url, doi=doi, refresh=refresh, view=view)
+        answer = self._read_page(url=url, doi=doi, refresh=refresh, view=view, assets=assets)
         answer["job_id"] = job_id
         answer["stage"] = _page_stage(answer)
         answer["evidence"] = _page_evidence(answer)
@@ -1524,6 +1533,7 @@ class ScholarService:
         refresh: bool = False,
         view: str = "landing",
         resume: bool = False,
+        assets: bool = False,
     ) -> dict[str, Any]:
         """Open the article a reader asked for, then say what is on it.
 
@@ -1776,8 +1786,19 @@ class ScholarService:
             # metadata to be a candidate instead of sleeping a fixed 1200 ms — evidence instead of
             # a timer, and the observation costs no quota and issues no request. An older worker
             # gets the old behaviour, and the answer says which one ran.
-            readiness = self._observe_before_capture(final_url, publisher, spec, last)
             navigation_tab = last.get("tab_id")
+            readiness = self._observe_before_capture(final_url, publisher, spec, last)
+            if assets:
+                # ADR 0032: `pageCapture` only carries what the renderer already has, and figures
+                # below the fold are `loading="lazy"`. Walking the page once is what makes them be
+                # requested; it adds no navigation and costs no quota. A worker without the verb
+                # says so here and the read carries on — a missing figure is not a failed read.
+                # The tab must be the one just navigated: without it the worker falls back to the
+                # *active* tab, which is a different page whenever the reader is looking elsewhere
+                # (measured on Springer, 2026-12-01: `content_not_ready` every time).
+                readiness["scroll"] = self._scroll_pass(
+                    spec, navigation_tab if isinstance(navigation_tab, int) else None
+                )
             try:
                 saved = self._snapshot_locked(
                     tab="work", tab_id=navigation_tab if isinstance(navigation_tab, int) else None
@@ -2263,6 +2284,51 @@ class ScholarService:
         except (OSError, ValueError, RuntimeError, ScholarSearchError):
             return None
         return info if isinstance(info, dict) else None
+
+    def _scroll_pass(self, spec: Any, tab_id: int | None = None) -> dict[str, Any]:
+        """ADR 0032: let the page walk itself so lazily loaded figures are actually requested.
+
+        Never fatal. A worker that does not advertise `scroll_pass`, a page with no content
+        script, or a scroll that times out all end the same way: the capture goes ahead and the
+        answer says why the figures may be missing (`{"ok": false, "reason": …}`).
+        """
+
+        params: dict[str, Any] = {"tab": "work", "budget_ms": 10_000}
+        if isinstance(tab_id, int):
+            params["tab_id"] = tab_id
+        try:
+            outcomes = self._run(
+                Plan(
+                    channel=getattr(spec, "name", "page:read"),
+                    purpose="detail",
+                    actions=(Action("scroll_pass", params),),
+                ),
+                spec,
+            )
+        except (ActionError, ScholarSearchError, OSError) as error:
+            reason = str(getattr(error, "code", "") or type(error).__name__)
+            return {"ok": False, "reason": reason[:120]}
+        outcome = outcomes[0] if outcomes else None
+        if outcome is None or not getattr(outcome, "ok", False):
+            reason = str(getattr(outcome, "error", "") or "no_outcome")
+            return {"ok": False, "reason": reason[:120]}
+        data = getattr(outcome, "data", None) or {}
+        return {
+            "ok": True,
+            **{
+                key: data[key]
+                for key in (
+                    "steps",
+                    "moved",
+                    "containers",
+                    "images",
+                    "loaded",
+                    "pending",
+                    "elapsed_ms",
+                )
+                if key in data
+            },
+        }
 
     def _observe_before_capture(
         self,

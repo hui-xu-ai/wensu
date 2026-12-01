@@ -50,6 +50,9 @@ VERBS: frozenset[str] = frozenset(
         # Waits for a human to clear a verification page by watching the tab's title (ADR 0027).
         # It issues no request of its own: it reads what the browser already shows.
         "await_gate_clear",
+        # ADR 0032: scroll the article once so `loading="lazy"` figures are actually requested
+        # before the capture. It scrolls the page; it builds no request of its own.
+        "scroll_pass",
     }
 )
 
