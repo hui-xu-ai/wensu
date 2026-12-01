@@ -459,7 +459,19 @@ def _own_blocks(section: Any) -> list[str]:
             if not isinstance(child.tag, str):
                 continue
             tag = child.tag
-            if tag == "figure":
+            # A publisher's own figure container: a `<div class="figure">` wrapping an `<img>` is a
+            # figure in every way that matters (Wiley keeps its four figures there, measured
+            # 2026-12-02 — only `<figure>` was recognised, so none of them reached the Markdown).
+            is_figure_box = tag == "figure" or (
+                tag == "div"
+                and child.xpath(".//img")
+                and (
+                    "figure" in (child.get("class") or "")
+                    or "-fig" in (child.get("id") or "")
+                    or "fig-" in (child.get("class") or "")
+                )
+            )
+            if is_figure_box:
                 markdown = _figure_block(child)
                 if markdown:
                     blocks.append(markdown)
@@ -924,21 +936,46 @@ def _figure_block(figure: Any) -> str:
             break
     if not caption:
         caption = f"figure {figure.get('id') or ''}".strip()
-    caption = re.sub(r"[\[\]()\r\n]+", " ", caption).strip()[:200] or "figure"
+    # Wiley glues its viewer chrome onto the caption: "Figure 1Open in figure viewerPowerPoint
+    # The structure of …". It is the page's own label, not the figure's text.
+    caption = re.sub(r"open in figure viewer|powerpoint", " ", caption, flags=re.IGNORECASE)
+    caption = re.sub(r"[\[\]()\r\n]+", " ", caption)
+    caption = re.sub(r"\s+", " ", caption).strip()[:200] or "figure"
     return f"![{caption}]({source})"
 
 
 def _figure_markdown(html: str, limit: int = 40) -> str:
-    """兜底：**不在任何 section 里**的图（表头/版面图），统一收到文末。"""
+    """兜底：**不在任何 section 里**的图（表头/版面图），统一收到文末。
+
+    Wiley 的图不是 `<figure>`，而是 `<div id="…-fig-0001" class="figure">`；只认 `<figure>`
+    时四张正文图一张都不进 Markdown（`page.md` 里只剩摘要图那一行，实测 2026-12-02）。
+    所以容器按"有 `<figure>`，或 class/id 里说的是图、里面确实有 `<img>`"来认，
+    同一张图只写一次。
+    """
 
     from lxml import html as LH
 
     doc = LH.fromstring(html)
+    containers = doc.xpath(
+        "//figure[not(ancestor::section[@id])] | "
+        # Deliberately *not* filtered by `ancestor::section[@id]`: Wiley wraps each figure in
+        # `<section class="article-section__inline-figure">` inside an id'd section, and the
+        # section walker never descends far enough to reach it — with the filter, all four figures
+        # were in the capture and none were in the Markdown (measured 2026-12-02).
+        "//*[not(self::figure)][.//img]"
+        "[contains(@class, 'figure') or contains(@id, '-fig') or contains(@class, 'fig-')]"
+    )
     lines: list[str] = []
-    for figure in doc.xpath("//figure[not(ancestor::section[@id])]")[:limit]:
+    seen: set[str] = set()
+    for figure in containers[:limit]:
         markdown = _figure_block(figure)
-        if markdown:
-            lines.append(markdown)
+        if not markdown:
+            continue
+        key = markdown.split("](", 1)[-1].rstrip(")")
+        if key in seen:
+            continue
+        seen.add(key)
+        lines.append(markdown)
     return "\n\n".join(lines)
 
 
@@ -1270,6 +1307,42 @@ def _adopt_figures(markdown: str, source: Path, out: Path) -> str:
         return f"![{alt}](assets/{destination.name})"
 
     return re.sub(r"!\[([^\]]*)\]\(([^)]+)\)", rewrite, markdown)
+
+
+def _dedupe_images(markdown: str) -> str:
+    """Drop a repeated image line: one figure printed twice is not two figures.
+
+    A publisher page often carries the same figure as a thumbnail and as the full image; the
+    Markdown showed `![Fig. 1]` twice because both `<img>` pointed at the same file.
+    """
+
+    kept: list[str] = []
+    seen: set[str] = set()
+    for line in markdown.split("\n"):
+        match = re.fullmatch(r"!\[([^\]]*)\]\(([^)]+)\)", line.strip())
+        if match:
+            key = f"{match.group(1)}|{match.group(2)}"
+            if key in seen:
+                continue
+            seen.add(key)
+        kept.append(line)
+    return "\n".join(kept)
+
+
+def _prune_assets(markdown: str, out: Path) -> None:
+    """Keep only the files the Markdown points at; a leftover from an earlier build is a lie."""
+
+    assets = out / "assets"
+    if not assets.is_dir():
+        return
+    referenced = set(re.findall(r"\]\(assets/([^)]+)\)", markdown))
+    for item in assets.iterdir():
+        if not item.is_file() or item.name in referenced:
+            continue
+        try:
+            item.unlink()
+        except OSError:
+            continue
 
 
 def _localise_images(
@@ -1829,6 +1902,7 @@ def convert(
         # URL → file map, because the MHTML never carried them: its `<img src>` still points at the
         # publisher's CDN. Adopting them makes the Markdown directory self-contained.
         markdown = _adopt_figures(markdown, source, out)
+        markdown = _dedupe_images(markdown)
         info["figures_fetched"] = _count_fetched(source)
         info["images_copied"] = copied
         info["images_missing"] = missing
@@ -1840,6 +1914,8 @@ def convert(
     if facts:
         header += "> " + " · ".join(str(fact) for fact in facts) + "\n\n"
     (out / "page.md").write_text(header + (markdown or ""), encoding="utf-8")
+    if body:
+        _prune_assets(header + (markdown or ""), out)
 
     meta: dict[str, Any] = {
         **info,

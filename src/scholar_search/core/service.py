@@ -628,19 +628,43 @@ def _home_from_state_dir(state_dir: Path) -> Path:
 
 
 def _figure_suffix(url: str, mime: str) -> str:
-    """A file extension for a figure: the URL's own when it has a sane one, else the MIME type."""
+    """A file extension for a figure: the MIME type first, the URL's own only when it agrees.
 
-    suffix = Path(re.sub(r"[?#].*$", "", url)).suffix.lower()
-    if re.fullmatch(r"\.[a-z0-9]{2,5}", suffix or ""):
-        return suffix
-    return {
+    Springer serves `…_Fig1_HTML.png?as=webp`, so the URL says png and the bytes are WebP. The
+    file name should describe the bytes — a `.png` that is not a PNG is the kind of detail that
+    makes a reader distrust the whole directory.
+    """
+
+    known = {
         "image/jpeg": ".jpg",
         "image/png": ".png",
         "image/webp": ".webp",
         "image/gif": ".gif",
         "image/svg+xml": ".svg",
         "image/avif": ".avif",
-    }.get(mime.lower(), ".bin")
+        "image/tiff": ".tif",
+        "image/bmp": ".bmp",
+    }.get(mime.lower())
+    suffix = Path(re.sub(r"[?#].*$", "", url)).suffix.lower()
+    if known and (not suffix or suffix != known):
+        return known
+    if re.fullmatch(r"\.[a-z0-9]{2,5}", suffix or ""):
+        return suffix
+    return known or ".bin"
+
+
+def _figure_name(caption: str, position: int) -> str:
+    """Name the file after the figure it is: `fig-06.png` for a caption that says "Fig. 6".
+
+    Position is the fallback, not the default: on an article whose figures are 1-4, 6, 7 the file
+    called `figure-05.png` was Fig. 6, which is exactly the sort of off-by-one a reader notices
+    before the code does.
+    """
+
+    match = re.search(r"(?:fig(?:ure)?\.?\s*)(\d{1,2})", caption or "", re.IGNORECASE)
+    if match:
+        return f"fig-{int(match.group(1)):02d}"
+    return f"figure-{position:02d}"
 
 
 class ScholarService:
@@ -2027,6 +2051,20 @@ class ScholarService:
             storage_key = identifier or (declared if not refused else "")
             published, capture_sha256 = self._publish_page(readable, _page_meta(saved), storage_key)
             readable = published
+            # Figures are written *now*, beside the published page, not while the capture was
+            # still staged: the first version wrote them into `pages/.probe/assets`, where the
+            # answer could point at a directory that the next read would sweep away.
+            reported = saved.get("figures_raw")
+            if reported is not None:
+                saved["figures"] = self._write_figures(
+                    self._transaction_adapter(),
+                    Path(readable).parent,
+                    list(reported),
+                    str(saved.get("figures_reason") or ""),
+                )
+                # `seen` vs `dom` vs `kept` is what separates "the page has fewer figures than it
+                # declared" from "we could not read them": the numbers disagree for a reason.
+                saved["figures"]["stats"] = saved.get("figures_stats") or {}
 
             result = {
                 **probe,
@@ -2564,10 +2602,21 @@ class ScholarService:
         index: list[dict[str, Any]] = []
         skipped: list[dict[str, str]] = []
         total = 0
+        if assets_dir.is_dir():
+            # A previous read may have written a different set of figures (the first, unfiltered
+            # build wrote a logo, another article's thumbnail and a hit counter here). Leaving
+            # them makes the directory contradict `index.json`.
+            for stale in assets_dir.glob("figure-*"):
+                with suppress(OSError):
+                    stale.unlink()
         for number, figure in enumerate(figures, start=1):
             token = str(figure.get("token") or "")
             url = str(figure.get("url") or "")
             mime = str(figure.get("mime") or "")
+            caption = str(figure.get("caption") or "")
+            # The worker numbers by document order; fall back to arrival order only if it did not.
+            declared = str(figure.get("n") or "")
+            position = int(declared) if declared.isdigit() else number
             if not token:
                 skipped.append({"url": url, "reason": "no_token"})
                 continue
@@ -2589,17 +2638,18 @@ class ScholarService:
             if not payload:
                 skipped.append({"url": url, "reason": "no_body"})
                 continue
-            name = f"figure-{number:02d}{_figure_suffix(url, mime)}"
+            name = f"{_figure_name(caption, position)}{_figure_suffix(url, mime)}"
             assets_dir.mkdir(parents=True, exist_ok=True)
             (assets_dir / name).write_bytes(payload)
             total += len(payload)
             index.append(
                 {
-                    "n": number,
+                    "n": position,
                     "url": url,
                     "file": name,
                     "mime": mime,
                     "bytes": len(payload),
+                    "caption": caption,
                     "sha256": hashlib.sha256(payload).hexdigest(),
                 }
             )
@@ -2607,6 +2657,16 @@ class ScholarService:
             (assets_dir / "index.json").write_text(
                 json.dumps(index, ensure_ascii=False, indent=2), encoding="utf-8"
             )
+        # Prune by what was just written, not by an assumed prefix: the naming rule changed once
+        # (`figure-NN` → `fig-NN`), and a glob for the old one left 14 files for 7 figures.
+        keep = {entry["file"] for entry in index}
+        if assets_dir.is_dir():
+            for stale in list(assets_dir.iterdir()):
+                if not stale.is_file() or stale.name == "index.json" or stale.name in keep:
+                    continue
+                if re.fullmatch(r"(?:fig|figure)-.+", stale.name):
+                    with suppress(OSError):
+                        stale.unlink()
         return {
             "saved": len(index),
             "bytes": total,
@@ -2706,12 +2766,27 @@ class ScholarService:
             **meta,
         }
         if assets:
-            result["figures"] = self._write_figures(
-                adapter,
-                staged.parent,
-                list(data.get("figures") or []),
-                str(data.get("figures_error") or ""),
-            )
+            reported = data.get("figures")
+            if reported is None:
+                # A worker from before 0.17.0 ignores `assets` and answers without a `figures`
+                # key. Reporting `saved: 0` for that would read as "the article has no figures";
+                # this says the extension never looked, which is what it takes to fix it.
+                result["figures"] = {
+                    "saved": 0,
+                    "bytes": 0,
+                    "dir": "",
+                    "skipped": [],
+                    "reason": "worker_has_no_figure_support",
+                    "next": "reload the extension (edge://extensions → 重新加载) so it runs 0.17.0",
+                }
+            else:
+                # Held until the page has been published: the bytes belong beside the final
+                # `pages/<doi>/page.mhtml`, and the staging directory is swept between reads.
+                result["figures_raw"] = list(reported)
+                result["figures_reason"] = str(data.get("figures_error") or "")
+                # How many image responses the network saw against how many the page called a
+                # figure: the gap is what "some figures are missing" actually means.
+                result["figures_stats"] = data.get("figures_stats") or {}
         # ADR 0030: which tab and which navigation these bytes came from. Dropped here once, and
         # the capture then looked "absent" no matter what the worker reported.
         if isinstance(data.get("tab_id"), int):

@@ -33,11 +33,13 @@ def test_the_extension_holds_the_permission_the_reader_needs() -> None:
     assert "pageCapture" in manifest["permissions"]
 
 
-def test_a_figure_keeps_the_suffix_the_url_gives_it() -> None:
+def test_a_figure_keeps_the_suffix_the_bytes_have() -> None:
     assert _figure_suffix("https://cdn.example/f1.png?x=1", "image/png") == ".png"
     assert _figure_suffix("https://cdn.example/f1", "image/jpeg") == ".jpg"
-    assert _figure_suffix("https://cdn.example/f1.sml", "image/webp") == ".sml"
     assert _figure_suffix("https://cdn.example/f1", "image/unknown") == ".bin"
+    # Springer serves `…_Fig1_HTML.png?as=webp`: the URL says png, the bytes are WebP, and the file
+    # name has to describe the bytes.
+    assert _figure_suffix("https://cdn.example/11468_Fig1_HTML.png?as=webp", "image/webp") == ".webp"
 
 
 def _page(tmp_path: Path) -> Path:

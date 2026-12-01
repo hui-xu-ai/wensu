@@ -334,6 +334,313 @@ async function collectFigures(tabId) {
   return figures;
 }
 
+// ------------------------------------------------------- which image is a figure (ADR 0032)
+//
+// The network only says "an image response happened"; it cannot say whether that image is a
+// figure of this article. The page can. `Runtime.evaluate` runs the same collector the prototype
+// uses (`SCI-Figure-Extractor/capture.js:983-1031`), so the selected images are the ones the
+// article actually shows — in document order, with their caption — instead of a logo, a
+// recommended-article thumbnail and a hit counter (measured: 4 saved, 1 of them a figure).
+const FIGURE_MIN_BYTES = 20_000;
+const FIGURE_MIN_WIDTH = 180;
+const FIGURE_MIN_HEIGHT = 120;
+
+function figureCollectorSource() {
+  return `(() => {
+    const items = [];
+    for (const image of Array.from(document.images || [])) {
+      const url = image.currentSrc || image.src || "";
+      if (!url || !image.complete || !image.naturalWidth) continue;
+      const host = image.closest("figure") || image.closest("[id*=fig],[class*=fig]") || null;
+      // Not every publisher uses figcaption: MDPI keeps its caption in div.html-caption, and
+      // reading only figcaption dropped every MDPI figure for want of a caption.
+      const caption = host
+        ? host.querySelector("figcaption, [class*=caption], [id*=caption]")
+        : null;
+      items.push({
+        url,
+        width: image.naturalWidth,
+        height: image.naturalHeight,
+        alt: String(image.alt || "").slice(0, 300),
+        caption: String((caption && caption.textContent) || "").replace(/\\s+/g, " ").trim().slice(0, 300),
+        host: host ? String(host.id || "") + " " + String(host.className || "") : "",
+      });
+    }
+    return items;
+  })()`;
+}
+
+async function evaluateJson(tabId, body) {
+  const answer = await chrome.debugger.sendCommand(
+    { tabId },
+    "Runtime.evaluate",
+    { expression: `(() => { ${body} })()`, returnByValue: true, awaitPromise: false },
+  );
+  if (answer && answer.exceptionDetails) throw new Error("evaluate_failed");
+  return answer && answer.result ? answer.result.value : null;
+}
+
+// ----------------------------------------------------- bring lazy figures into view (ADR 0032)
+//
+// The prototype asks the reader to "refresh and scroll down"; this is the same thing done for
+// them. It scrolls, it does not load: every request that follows is one the page already declares
+// for its own images. Without it the browser never asks for figures below the fold, and CDP
+// cannot read a response that never happened (measured: `dom: 6, seen: 4, kept: 1`).
+const WALK_BUDGET_MS = 5_000;
+const WALK_STEP_PAUSE_MS = 180;
+const WALK_MAX_STEPS = 40;
+const WALK_SETTLE_MS = 2_500;
+
+async function walkForFigures(tabId) {
+  const stats = { visibility: "", moved: 0, containers: 0, images: 0, pending: 0, steps: 0 };
+  // A background window barely paints, and a renderer that does not paint does not load lazy
+  // images (ADR 0026 recorded this as "not under the tool's control"). Focusing the window the
+  // read already owns is the one lever we have, and it is the same thing the prototype asks the
+  // reader to do by hand: look at the page while it loads.
+  try {
+    const tab = await chrome.tabs.get(tabId);
+    if (tab && tab.windowId) await chrome.windows.update(tab.windowId, { focused: true });
+    await chrome.tabs.update(tabId, { active: true });
+  } catch (error) {
+    /* focusing is best-effort; a headless-ish window refuses it and the numbers below say so */
+  }
+  stats.visibility = String(
+    (await evaluateJson(tabId, `return document.visibilityState;`)) || "",
+  );
+
+  // Walk the element that actually scrolls. Springer keeps the article in an inner column, so
+  // `window.scrollTo` moved nothing while this loop counted 27 "steps" (measured 2026-12-02).
+  const found = await evaluateJson(
+    tabId,
+    `const nodes = [document.scrollingElement, document.documentElement, document.body, ...document.querySelectorAll("*")];
+     const seen = new Set();
+     const out = [];
+     for (const node of nodes) {
+       if (!node || seen.has(node)) continue;
+       seen.add(node);
+       const h = node.scrollHeight || 0;
+       const c = node.clientHeight || 0;
+       if (h > c + 200 && c > 200) out.push(node);
+     }
+     out.sort((a, b) => (b.scrollHeight - b.clientHeight) - (a.scrollHeight - a.clientHeight));
+     window.__wensuWalk = out.slice(0, 6);
+     return out.length;`,
+  );
+  stats.containers = Number(found) || 0;
+  stats.images = Number(
+    (await evaluateJson(tabId, `return (document.images || []).length;`)) || 0,
+  );
+
+  const started = Date.now();
+  for (let index = 0; index < stats.containers; index += 1) {
+    let lastTop = -1;
+    for (let step = 0; step < WALK_MAX_STEPS && Date.now() - started < WALK_BUDGET_MS; step += 1) {
+      const before = await evaluateJson(
+        tabId,
+        `const node = (window.__wensuWalk || [])[${index}];
+         if (!node) return -1;
+         const view = node.clientHeight || 800;
+         node.scrollTop = (node.scrollTop || 0) + Math.round(view * 0.9);
+         return node.scrollTop || 0;`,
+      );
+      stats.steps += 1;
+      const at = Number(before);
+      if (at < 0 || at === lastTop) break;
+      lastTop = at;
+      await new Promise((resolve) => setTimeout(resolve, WALK_STEP_PAUSE_MS));
+    }
+    const landed = await evaluateJson(
+      tabId,
+      `const node = (window.__wensuWalk || [])[${index}];
+       return node ? node.scrollTop || 0 : 0;`,
+    );
+    stats.moved = Math.max(stats.moved, Number(landed) || 0);
+  }
+
+  // Whatever the walk still left unrequested gets one explicit chance in the viewport.
+  await evaluateJson(
+    tabId,
+    `for (const node of Array.from(document.querySelectorAll("figure, [id*=fig], [class*=fig]"))) {
+       try { node.scrollIntoView({ block: "center" }); } catch (error) { /* detached */ }
+     }
+     return 1;`,
+  );
+  const settleUntil = Date.now() + WALK_SETTLE_MS;
+  while (Date.now() < settleUntil) {
+    stats.pending = Number(
+      (await evaluateJson(
+        tabId,
+        `return Array.from(document.images || []).filter((image) => !image.complete).length;`,
+      )) || 0,
+    );
+    stats.images = Number(
+      (await evaluateJson(tabId, `return (document.images || []).length;`)) || 0,
+    );
+    if (!stats.pending) break;
+    await new Promise((resolve) => setTimeout(resolve, 200));
+  }
+  // A single pass leaves the last figure or two unrequested (measured: 6 of 7, `pending: 2`).
+  // One more walk over the same containers costs seconds and is the difference between "most
+  // figures" and "the figures".
+  if (stats.pending > 0 && Date.now() - started < WALK_BUDGET_MS) {
+    for (let index = 0; index < stats.containers; index += 1) {
+      const landed = await evaluateJson(
+        tabId,
+        `const node = (window.__wensuWalk || [])[${index}];
+         if (!node) return 0;
+         node.scrollTop = node.scrollHeight;
+         return node.scrollTop || 0;`,
+      );
+      stats.moved = Math.max(stats.moved, Number(landed) || 0);
+      await new Promise((resolve) => setTimeout(resolve, WALK_STEP_PAUSE_MS * 2));
+    }
+    stats.secondPass = true;
+    const again = Date.now() + WALK_SETTLE_MS;
+    while (Date.now() < again) {
+      stats.pending = Number(
+        (await evaluateJson(
+          tabId,
+          `return Array.from(document.images || []).filter((image) => !image.complete).length;`,
+        )) || 0,
+      );
+      if (!stats.pending) break;
+      await new Promise((resolve) => setTimeout(resolve, 200));
+    }
+  }
+  return stats;
+}
+
+async function figureMetadata(tabId) {
+  const value = await evaluateJson(tabId, `return ${figureCollectorSource()};`);
+  return Array.isArray(value) ? value : [];
+}
+
+function normaliseFigureUrl(url) {
+  const text = String(url || "").split("#")[0];
+  try {
+    const parsed = new URL(text);
+    return `${parsed.origin}${parsed.pathname}${parsed.search}`;
+  } catch (error) {
+    return text;
+  }
+}
+
+function figurePath(url) {
+  try {
+    const parsed = new URL(String(url || ""));
+    return `${parsed.origin}${parsed.pathname}`;
+  } catch (error) {
+    return String(url || "");
+  }
+}
+
+async function selectFigures(tabId) {
+  // Prototype semantics: the DOM names the figure, the network supplies its bytes, and the two
+  // are joined on the normalised URL — never on arrival order. Three rules were added after
+  // measuring 2026-12-02: a container whose class mentions "fig" is not enough (a journal cover
+  // and a table-of-contents thumbnail both live in one), the caption has to say which figure it
+  // is, and a size variant is the same figure rather than a second one.
+  const [metadata, captured] = await Promise.all([figureMetadata(tabId), collectFigures(tabId)]);
+  const byUrl = new Map();
+  const byPath = new Map();
+  for (const item of captured) {
+    byUrl.set(normaliseFigureUrl(item.url), item);
+    const path = figurePath(item.url);
+    const known = byPath.get(path);
+    // MDPI serves `…-g001-550.jpg` next to `…-g001.jpg`; the larger one is the figure.
+    if (!known || item.bytes.length > known.bytes.length) byPath.set(path, item);
+  }
+  const stats = { seen: captured.length, dom: metadata.length, kept: 0, dropped: 0 };
+  // A journal cover, a site logo, a badge: not this article's content. The abstract graphic is —
+  // the prototype captured it, and a reader checking "5 images" on a Wiley paper counts it too.
+  const NOISE = /logo|badge|avatar|icon|sprite|sponsor|advert|banner|journal[-_ ]?cover|\.cover\./i;
+  // No trailing `\b`: Wiley's caption reads "Figure 1Open in figure viewer", so `1` is glued to a
+  // word and a boundary test rejects every real figure (measured 2026-12-02).
+  const CAPTION = /\bfig(?:ure)?\.?\s*(\d{1,2})(?!\d)/i;
+  const ABSTRACT = /abstract|graphical|table of contents|\btoc\b/i;
+  const selected = [];
+  const usedPaths = new Set();
+  const samples = [];
+  const note = (item, reason) => {
+    // Keep every drop until the end, then show the figure-looking ones first: the first five
+    // drops on a Wiley page are a header logo, a mobile logo, a journal cover and two PDF icons,
+    // which says nothing about why `…-fig-0001-m.jpg` was refused (measured 2026-12-02).
+    samples.push({
+      reason,
+      figureLike: /fig[-_]?\d{1,2}/i.test(String(item.url || "")),
+      host: String(item.host || "").slice(0, 80),
+      caption: String(item.caption || "").slice(0, 60),
+      alt: String(item.alt || "").slice(0, 40),
+      url: String(item.url || "").split("/").pop().slice(0, 60),
+    });
+  };
+  for (const item of metadata) {
+    const caption = String(item.caption || "");
+    const alt = String(item.alt || "");
+    const host = String(item.host || "");
+    const name = String(item.url || "").split("/").pop();
+    const isAbstract = ABSTRACT.test(`${caption} ${alt} ${host} ${name}`);
+    const isFigure = CAPTION.test(caption) || CAPTION.test(alt);
+    if (NOISE.test(`${host} ${caption} ${alt} ${name}`)) {
+      stats.dropped += 1;
+      note(item, "noise");
+      continue;
+    }
+    if (!isFigure && !isAbstract) {
+      stats.dropped += 1;
+      note(item, "not_a_figure");
+      continue;
+    }
+    const key = normaliseFigureUrl(item.url);
+    let match = byUrl.get(key) || null;
+    const path = figurePath(item.url);
+    if (!match) {
+      // Query strings differ between the page's `srcset` pick and the response; the path alone
+      // decides, and only one capture per path survives the choice above.
+      match = byPath.get(path) || null;
+    }
+    if (!match) {
+      const bare = path.replace(/[-_.](\d{2,4})(?=\.[a-z0-9]+$)/i, "");
+      const candidate = captured.find((entry) => figurePath(entry.url).replace(/[-_.](\d{2,4})(?=\.[a-z0-9]+$)/i, "") === bare);
+      match = candidate || null;
+    }
+    if (!match) {
+      stats.dropped += 1;
+      note(item, "no_response");
+      continue;
+    }
+    const mime = String(match.mime || "");
+    if (/svg|gif/i.test(mime) || match.bytes.length < FIGURE_MIN_BYTES) {
+      stats.dropped += 1;
+      note(item, "small_or_vector");
+      continue;
+    }
+    if (Number(item.width) < FIGURE_MIN_WIDTH || Number(item.height) < FIGURE_MIN_HEIGHT) {
+      stats.dropped += 1;
+      note(item, "tiny_dimensions");
+      continue;
+    }
+    if (usedPaths.has(figurePath(match.url))) {
+      stats.dropped += 1;
+      note(item, "duplicate");
+      continue;
+    }
+    usedPaths.add(figurePath(match.url));
+    selected.push({
+      url: item.url,
+      mime,
+      bytes: match.bytes,
+      caption: item.caption,
+    });
+    stats.kept += 1;
+    if (selected.length >= MAX_FIGURES) break;
+  }
+  stats.samples = samples.filter((item) => item.figureLike).slice(0, 4).concat(
+    samples.filter((item) => !item.figureLike).slice(0, 2),
+  );
+  return { figures: selected, stats };
+}
+
 let port = null;let boundTabId = null;
 let reconnectDelayMs = 3000;
 
@@ -986,11 +1293,14 @@ async function onHostMessage(message, channel) {
       // bytes use (no new transport).
       let figures = [];
       let figureError = lastFigureError;
+      let figureStats = {};
       if (params.assets === true) {
         if (figureSessions.has(tab.id)) {
           try {
-            const collected = await collectFigures(tab.id);
-            figures = collected.map((figure) => {
+            const walked = await walkForFigures(tab.id);
+            const picked = await selectFigures(tab.id);
+            figureStats = { ...(picked.stats || {}), walk: walked };
+            figures = picked.figures.map((figure, index) => {
               const token = `${Date.now().toString(36)}${Math.random().toString(36).slice(2, 10)}`;
               captures.set(token, {
                 token,
@@ -1001,7 +1311,14 @@ async function onHostMessage(message, channel) {
                 tabId: tab.id,
               });
               setTimeout(() => captures.delete(token), 120_000);
-              return { url: figure.url, mime: figure.mime, total: figure.bytes.length, token };
+              return {
+                url: figure.url,
+                mime: figure.mime,
+                total: figure.bytes.length,
+                caption: figure.caption,
+                n: index + 1,
+                token,
+              };
             });
           } catch (error) {
             figureError = String((error && error.message) || error).slice(0, 120);
@@ -1048,7 +1365,11 @@ async function onHostMessage(message, channel) {
           tab_id: tab.id,
           ...(tabNavigation.has(tab.id) ? { navigation_id: tabNavigation.get(tab.id) } : {}),
           ...(params.assets === true
-            ? { figures, ...(figureError ? { figures_error: figureError } : {}) }
+            ? {
+                figures,
+                figures_stats: figureStats,
+                ...(figureError ? { figures_error: figureError } : {}),
+              }
             : {}),
         },
       });

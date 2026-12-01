@@ -860,6 +860,7 @@ def build_server(service: ScholarService) -> FastMCP:
         refresh: bool = False,
         view: str = "landing",
         resume_job_id: str = "",
+        assets: bool = False,
     ) -> dict[str, Any]:
         """Open a publisher article page and say whether it holds the full text.
 
@@ -868,6 +869,12 @@ def build_server(service: ScholarService) -> FastMCP:
         navigation: one `goto` is **1** unit and the capture is free, so a direct read costs 1 —
         a build that opens the publisher's home page first costs 2, and a challenge wall costs
         only the navigations that ran. `quota_charged` / `quota_reason` say what it was.
+
+        `assets: true` also asks the extension for the **figure bytes the browser already
+        downloaded** (CDP `Network.getResponseBody`, ADR 0032): they are written to
+        `<page_dir>/assets/` and `figures` reports `{saved, bytes, skipped}` — `skipped` names
+        the images that could not be read, so a missing figure never reads as "no figure".
+        Off by default: the extension needs the `debugger` permission for it.
 
         Read `full_text` first: it is `true` only when the article body was actually read. When it
         is `false`, `full_text_reason` says why — `paywall`, `pdf_only`, `abstract_only`,
@@ -907,7 +914,12 @@ def build_server(service: ScholarService) -> FastMCP:
 
         try:
             return service.read_page(
-                url=url, doi=doi, refresh=refresh, view=view, resume_job_id=resume_job_id
+                url=url,
+                doi=doi,
+                refresh=refresh,
+                view=view,
+                resume_job_id=resume_job_id,
+                assets=assets,
             )
         except (RiskBlocked, ScholarSearchError, OSError, ValueError) as error:
             return _payload(error)
