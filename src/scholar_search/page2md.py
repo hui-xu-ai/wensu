@@ -344,6 +344,11 @@ def _render_inline(element: Any, counters: dict[str, int]) -> str:
         if isinstance(node.tag, str) and node.tag == "img":
             source = node.get("src") or ""
             alt = re.sub(r"[\[\]()\r\n]+", " ", node.get("alt") or "image").strip()[:120]
+            if _MATH_IMAGE_RE.search(_stem(source)) or alt.lower().startswith("urn:"):
+                # Display math is a picture on some sites; it is not a figure and not an image the
+                # reader wants as `![urn:…]` (Wiley: 12 formulas came out as 12 extra figures).
+                counters["math_graphics"] = counters.get("math_graphics", 0) + 1
+                return
             if source and not source.startswith("data:"):
                 pieces.append(f"![{alt}]({source})")
             counters["images_inline"] += 1
@@ -906,6 +911,21 @@ def _section_markdown(
 # ------------------------------------------------------------------------ 图片
 
 
+def _file_label(source: str) -> str:
+    """`Figure 3` from the image's own file name, or "" when it carries no number."""
+
+    number, _kind = _file_figure_number(_stem(source))
+    return f"Figure {number}" if number else ""
+
+
+def _figure_label(figure: Any) -> str:
+    """`Fig. 1` from the text the figure itself starts with (RSC and Nature print it there)."""
+
+    text = " ".join((figure.text_content() or "").split())
+    match = re.match(r"(?:fig(?:ure)?\.?)\s*0*(\d{1,3})\b", text, re.IGNORECASE)
+    return f"Fig. {match.group(1)}" if match else ""
+
+
 def _figure_block(figure: Any) -> str:
     """单个 `<figure>` → 一行 `![caption](src)`。位置由调用方决定（正文里就地插入）。"""
 
@@ -915,6 +935,8 @@ def _figure_block(figure: Any) -> str:
     source = images[0].get("src") or ""
     if not source or source.startswith("data:"):
         return ""
+    if _MATH_IMAGE_RE.search(_stem(source)):
+        return ""
     captions = figure.xpath('.//*[contains(@class, "caption") or self::figcaption]')
     caption = ""
     for node in captions:
@@ -923,23 +945,148 @@ def _figure_block(figure: Any) -> str:
             caption = text
             break
     if not caption:
-        caption = f"figure {figure.get('id') or ''}".strip()
+        # No caption text on the page — the file name still says which figure this is
+        # (`…-g002-550.jpg` → Figure 2), which beats "figure" or a bare element id.
+        caption = _file_label(source) or f"figure {figure.get('id') or ''}".strip()
+    elif not _FIGURE_CAPTION_RE.match(caption):
+        # The label lives outside the caption on some sites: RSC prints "Fig. 1 View large
+        # Download slide" inside the figure, PNAS only ever names the number in the file name.
+        label = _figure_label(figure) or _file_label(source)
+        if label:
+            caption = f"{label}. {caption}"
+    caption = _VIEWER_NOISE_RE.sub(" ", caption)
+    caption = " ".join(caption.split())
     caption = re.sub(r"[\[\]()\r\n]+", " ", caption).strip()[:200] or "figure"
+    if caption.lower().startswith("urn:"):
+        # A URN caption is a formula reference, not a figure.
+        return ""
     return f"![{caption}]({source})"
 
 
+_PAGE_TAGS = frozenset({"html", "body", "main", "article", "section", "header", "footer", "nav"})
+_FIGURE_CAPTION_RE = re.compile(r"^\s*(?:figure|fig\.?|图)\s*\d+", re.IGNORECASE)
+# Formula pictures and figure-viewer furniture are not figures. Wiley wraps display math in a
+# `<figure>` whose "caption" is a URN, and prints "Open in figure viewer PowerPoint" next to every
+# real caption (measured on pen.23634: 12 real figures came out as 24 links).
+_MATH_IMAGE_RE = re.compile(r"(?:^|[-_:])math[-_]?0*\d{1,4}(?:$|[-_:])", re.IGNORECASE)
+_VIEWER_NOISE_RE = re.compile(
+    r"(open in figure viewer|powerpoint|view large|download slide|full size image|view in article)",
+    re.IGNORECASE,
+)
+# The figure number a publisher writes into the image's file name. Measured on six real captures
+# (2026-12-01): Wiley 10/10, Springer 6/6, ACS 8/10, MDPI 4/4, and Elsevier 6/6 where the
+# `<figure>` carries no caption text at all. A graphical abstract (`…-ga1`) is not Figure 1.
+_FILE_FIGURE_PATTERNS = (
+    (re.compile(r"(?:^|[-_.])gr0*(\d{1,3})(?:[-_.]|$)"), "figure"),
+    (re.compile(r"(?:^|[-_.])g0*(\d{1,3})(?:[-_.]|$)"), "figure"),
+    (re.compile(r"fig(?:ure)?[-_.]?0*(\d{1,3})(?:[-_.]|$)"), "figure"),
+    (re.compile(r"(?:^|[-_.])t0*(\d{1,3})(?:[-_.]|$)"), "table"),
+)
+
+
+def _file_figure_number(stem: str) -> tuple[int, str]:
+    """`(number, kind)` parsed from an image's file name; `(0, "")` when it carries none."""
+
+    for pattern, kind in _FILE_FIGURE_PATTERNS:
+        match = pattern.search(stem)
+        if match:
+            return int(match.group(1)), kind
+    return 0, ""
+
+
+def _figure_order(markdown: str) -> int:
+    """Sort key: the caption's own number, else the one in the file name, else last."""
+
+    caption = markdown[2 : markdown.find("]")]
+    numbered = _FIGURE_CAPTION_RE.match(caption)
+    if numbered:
+        return int(re.sub(r"\D", "", numbered.group(0)) or 0) or 999
+    return _file_figure_number(_figure_stem(markdown))[0] or 999
+
+
+def _stem(url: str) -> str:
+    """The file-name stem of a URL or path, query string and hash dropped."""
+
+    name = re.sub(r"[?#].*$", "", url).rsplit("/", 1)[-1]
+    return name.rsplit(".", 1)[0].lower() if "." in name else name.lower()
+
+
+def _figure_stem(markdown: str) -> str:
+    """The image a `![caption](src)` line points at, as a stem, for de-duplication."""
+
+    match = re.search(r"\]\(([^)]+)\)", markdown)
+    return _stem(match.group(1)) if match else markdown[:40]
+
+
+def _captioned_figures(doc: Any, limit: int) -> list[Any]:
+    """The containers that hold a `<figure>`-less publisher's image and its caption.
+
+    Anchoring on the caption rather than on the image is what keeps a grid of four figures from
+    being bound to the first caption: every caption supplies its own container. MDPI is this
+    shape — `div.html-fig-wrap` with `div.html-caption` ("Figure 1. …") beside the image.
+    """
+
+    found: list[Any] = []
+    captions = doc.xpath(
+        '//*[contains(@class, "caption") or self::figcaption][not(ancestor::figure)]'
+    )
+    for caption in captions[: limit * 3]:
+        text = _text(caption)
+        if not text or not _FIGURE_CAPTION_RE.match(text):
+            continue
+        node = caption.getparent()
+        for _ in range(3):
+            if node is None or not isinstance(node.tag, str) or node.tag in _PAGE_TAGS:
+                break
+            if node.xpath(".//img"):
+                found.append(node)
+                break
+            node = node.getparent()
+    return found
+
+
 def _figure_markdown(html: str, limit: int = 40) -> str:
-    """兜底：**不在任何 section 里**的图（表头/版面图），统一收到文末。"""
+    """兜底：没有在正文里就地插入的图，统一收到文末。
+
+    Two shapes, in this order: `<figure>` (Elsevier, ACS, Wiley, Springer, Nature), and the
+    caption-anchored container some publishers use instead (MDPI). The second shape is why an
+    MDPI article used to convert to a `page.md` with no figures at all (`图 0/0`) while the image
+    parts were already inside the capture. Duplicates are dropped by file-name stem, because MDPI
+    prints the same figure in the body, in the media section and in a hidden popup.
+    """
 
     from lxml import html as LH
 
     doc = LH.fromstring(html)
-    lines: list[str] = []
-    for figure in doc.xpath("//figure[not(ancestor::section[@id])]")[:limit]:
-        markdown = _figure_block(figure)
-        if markdown:
-            lines.append(markdown)
-    return "\n\n".join(lines)
+    lines: list[tuple[int, str]] = []
+    seen: set[str] = set()
+
+    def add(markdown: str) -> None:
+        nonlocal seen
+        if not markdown:
+            return
+        caption = markdown[2 : markdown.find("]")]
+        keys = {_figure_stem(markdown)}
+        numbered = _FIGURE_CAPTION_RE.match(caption)
+        if numbered:
+            # The same figure is printed more than once (body, media section, hidden popup) and
+            # the copies differ only by suffix (`-550.jpg` vs `.png`); the caption's own number
+            # is what identifies the figure itself.
+            keys.add(numbered.group(0).lower().replace(".", "").strip())
+        if keys & seen:
+            return
+        seen |= keys
+        lines.append((_figure_order(markdown), markdown))
+
+    # Every `<figure>`, including those inside a section: the section walk only places a figure
+    # inline when it happens to be its own block, and measured on ACS/Wiley that left 10 of 22 and
+    # 40 of 117 figures with no line at all. Copies the body already shows are dropped below.
+    for figure in doc.xpath("//figure")[:limit]:
+        add(_figure_block(figure))
+    for container in _captioned_figures(doc, limit):
+        add(_figure_block(container))
+    # Ordered by figure number so the list reads like the article; unnumbered stay in page order.
+    return "\n\n".join(line for _number, line in sorted(lines, key=lambda item: item[0]))
 
 
 # ----------------------------------------------------------------------- 合并
@@ -1132,6 +1279,13 @@ def _extract_body(html: str) -> tuple[str | None, dict[str, object]]:
     except Exception as error:
         info["figures_error"] = f"{type(error).__name__}: {error}"
     if figures:
+        # Figures the body already shows inline do not need a second copy at the end: the list
+        # exists for the ones the section walk could not place (measured on Wiley: 12 figures,
+        # 24 links).
+        inline = {_stem(src) for _alt, src in re.findall(r"!\[([^\]]*)\]\(([^)]+)\)", body)}
+        kept = [line for line in figures.split("\n\n") if line and _figure_stem(line) not in inline]
+        figures = "\n\n".join(kept)
+    if figures:
         body = (body + "\n\n## Figures\n\n" + figures).lstrip()
 
     if not body:
@@ -1203,14 +1357,42 @@ def _localise_images(
     assets = out / "assets"
     copied = missing = 0
     inline = parts or {}
+    # A part can also be found by file-name stem: MDPI's page says `…-g001-550.jpg` while the
+    # capture holds the same bytes as `…-g001-550.webp`. Only stems that identify exactly one
+    # part are used — `table.png` appears on both sides of several articles, and a wrong picture
+    # is worse than a link to the publisher.
+    by_stem: dict[str, tuple[bytes, str]] = {}
+    ambiguous: set[str] = set()
+    for location, entry in inline.items():
+        key = _stem(location)
+        if key in by_stem:
+            ambiguous.add(key)
+        by_stem[key] = entry
+    for key in ambiguous:
+        by_stem.pop(key, None)
 
     def rewrite(match: re.Match[str]) -> str:
         nonlocal copied, missing
         alt, target = match.group(1), match.group(2).strip()
         if target.startswith("<") and target.endswith(">"):
             target = target[1:-1].strip()
-        if target in inline:
-            payload, name = inline[target]
+        entry = inline.get(target)
+        if entry is None and re.match(r"^https?:", target):
+            entry = by_stem.get(_stem(target))
+        if entry is None and re.match(r"^https?:", target):
+            # The page names the original (`…-g001.png`) while the browser downloaded a size
+            # variant of it (`…-g001-550.jpg`, served as webp). A stem that extends the requested
+            # one past a separator is that variant; only an unambiguous one is taken.
+            key = _stem(target)
+            variants = [
+                value
+                for stem, value in by_stem.items()
+                if stem.startswith(key) and stem[len(key) : len(key) + 1] in {"-", "_", "."}
+            ]
+            if len(variants) == 1:
+                entry = variants[0]
+        if entry is not None:
+            payload, name = entry
             assets.mkdir(parents=True, exist_ok=True)
             destination = assets / name
             if not _inside(assets, destination):
@@ -1251,7 +1433,49 @@ def _localise_images(
         copied += 1
         return f"![{alt}](assets/{destination.name})"
 
-    return re.sub(r"!\[([^\]]*)\]\(([^)]+)\)", rewrite, markdown), copied, missing
+    localised = re.sub(r"!\[([^\]]*)\]\(([^)]+)\)", rewrite, markdown)
+    # A figure the fallback list captions is usually also inline as a bare `![image](…)`; keep
+    # the captioned copy and drop the bare one (measured on MDPI: one figure printed twice).
+    captioned = {
+        target
+        for alt, target in re.findall(r"!\[([^\]]*)\]\(([^)]+)\)", localised)
+        if alt.strip() and alt.strip().lower() != "image"
+    }
+    dropped = 0
+
+    def drop_bare(match: re.Match[str]) -> str:
+        nonlocal dropped
+        if match.group(1) in captioned:
+            dropped += 1
+            return ""
+        return match.group(0)
+
+    if captioned:
+        localised = re.sub(r"!\[image\]\(([^)]+)\)", drop_bare, localised)
+    return localised, copied - dropped, missing
+
+
+def _count_remote(markdown: str) -> int:
+    """Images that still point at a publisher: nothing on disk to show offline."""
+
+    return len(re.findall(r"!\[[^\]]*\]\(https?://", markdown))
+
+
+def _remote_figure_numbers(markdown: str) -> list[int]:
+    """Which figures are still a publisher link, by number — so the warning can name them."""
+
+    numbers: set[int] = set()
+    for alt, target in re.findall(r"!\[([^\]]*)\]\(([^)]+)\)", markdown):
+        if not re.match(r"^https?://", target):
+            continue
+        numbered = _FIGURE_CAPTION_RE.match(alt)
+        if numbered:
+            numbers.add(int(re.sub(r"\D", "", numbered.group(0)) or 0))
+            continue
+        number = _file_figure_number(_stem(target))[0]
+        if number:
+            numbers.add(number)
+    return sorted(number for number in numbers if number)
 
 
 # --------------------------------------------------------------------- 主流程
@@ -1286,6 +1510,17 @@ def _warnings(meta: dict[str, Any]) -> list[str]:
         found.append(f"{meta['tables_skipped_inline']} 个表格嵌在段落里未能单独成表")
     if meta.get("images_missing"):
         found.append(f"{meta['images_missing']} 张图片在本地找不到文件")
+    if int(meta.get("images_remote") or 0):
+        # Naming the numbers is what makes this actionable: "24 images are links" cannot be acted
+        # on, "figures 1–13 were never loaded" says exactly what to fix (scroll, or read again).
+        numbers = [int(value) for value in (meta.get("images_remote_numbers") or [])]
+        if numbers:
+            listed = "、".join(str(number) for number in numbers[:12])
+            found.append(f"图 {listed} 仍是外链：页面没加载它们，抓取里也没有，离线看不到")
+        else:
+            found.append(
+                f"{meta['images_remote']} 张图片仍是外链：页面没加载它，抓取里也没有，离线看不到"
+            )
     if meta.get("noise_hits"):
         found.append(f"疑似残留导航/广告词：{', '.join(meta['noise_hits'])}")
     return found
@@ -1752,6 +1987,8 @@ def convert(
         # publisher's CDN. Adopting them makes the Markdown directory self-contained.
         info["images_copied"] = copied
         info["images_missing"] = missing
+        info["images_remote"] = _count_remote(markdown)
+        info["images_remote_numbers"] = _remote_figure_numbers(markdown)
     title = info.get("title") or source.stem
     header = f"# {title}\n\n"
     facts = [
@@ -1872,6 +2109,7 @@ def main(argv: Sequence[str] | None = None) -> int:
             f"{target.name}: {meta['bytes_md']} B md · 标题 {meta['headings']} · 表格行 "
             f"{meta['table_rows']} · 公式 {meta['math_inline']} · 图 "
             f"{meta.get('images_copied', 0)}/{meta.get('images_missing', 0)} 缺 · "
+            f"外链 {meta.get('images_remote', 0)} · "
             f"噪声 {meta['noise_hits'] or '无'} · 引擎 {meta['engine']}"
         )
         for warning in cast(list[str], meta["warnings"]):
