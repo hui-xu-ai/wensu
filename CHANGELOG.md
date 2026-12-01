@@ -36,6 +36,32 @@ edited, because 0.14.16 is already published.)
 
 `background-0.14.16.js`, as the cache-busting rule requires.
 
+## [0.16.0] - 2026-12-01
+
+### Added — a read can walk the article so lazily loaded figures are really requested
+
+`pageCapture` only carries what the renderer already has, and figures below the fold are
+`loading="lazy"`. Measured on one Wiley article (`10.1002/pen.23634`): an automated read held
+**1 of 12** figures, while a reader's own session held all 12. `page_read(assets=true)` now runs
+`scroll_pass` after readiness and before the capture: a content script on the curated publisher
+domains advances every scrollable container (Wiley scrolls an inner column, not the window), waits
+for the images it triggered, and returns to the top. Live: Wiley **12/12**, Elsevier **6/6**,
+Springer still partial — its figures sit on `media.springernature.com` and did not load (ADR 0032).
+
+Permissions: `host_permissions` and one `content_scripts` entry now cover the 26 curated
+publishers — **no `debugger`**. `assets` is off by default, so a read that does not ask for figures
+behaves exactly as before.
+
+### Fixed — figures the capture already carried, and the ones it did not
+
+The converter now recognises `<figure>`-less layouts (MDPI's `div.html-fig-wrap`), matches an image
+part by file-name stem and by size variant (`-g001.png` ⇄ `-g001-550.webp`), labels a caption from
+the file name when the page prints none, orders the list by figure number, and stops treating
+display math as a figure. A corpus audit over 62 captures: MDPI 0 → 4 figures, Wiley 77 → 117
+lines, and "N images are still links" now names the figure numbers instead of counting them.
+
+`background-0.16.0.js`, as the cache-busting rule requires.
+
 ## [0.15.0] - 2026-11-27
 
 一个从小版本里长出来的次版本：**看页面的方式变了**。0.14.32 → 0.14.65 的每一版都在修"读一篇文章"

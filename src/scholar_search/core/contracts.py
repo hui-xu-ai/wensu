@@ -33,6 +33,8 @@ Verb = Literal[
     "sleep",
     "snapshot",
     "await_gate_clear",
+    # ADR 0032: scroll the article once so `loading="lazy"` figures are actually requested.
+    "scroll_pass",
 ]
 
 VERBS: frozenset[str] = frozenset(
