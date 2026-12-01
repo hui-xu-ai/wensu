@@ -381,8 +381,8 @@ pages/A-chemotactic-microrobot-with-integrated-iridescent-surface-ae7b52ea/page.
 只传 `url` 时 `identifier` 是空串，而身份判断拿页面自报的 DOI 去和它比：
 
 ```python
-wanted = identifier.casefold()          # ""
-declared_doi.casefold() == wanted       # 任何真实 DOI 都不等于空串
+wanted = identifier.casefold()  # ""
+declared_doi.casefold() == wanted  # 任何真实 DOI 都不等于空串
 ```
 
 于是一次**地址完全相同、PII 相同、`capture_navigation: match`** 的 ScienceDirect 捕获被判
