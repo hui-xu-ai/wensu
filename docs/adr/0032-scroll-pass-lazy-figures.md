@@ -105,8 +105,19 @@ permissions"。复测证明不是——扩展详情页当时列的还是**旧的
 ## 限制：Springer 的懒加载图没有被滚动唤醒
 同一篇 Springer，滚动脚本回报成功（`steps: 5`，随后"没有容器再移动"），但 22 张图里只有 2 张完成下载，
 14 张 `loading="lazy"`、`src` 在 **`media.springernature.com`（跨域 CDN）** 的正图一张都没进来。
-尚未排除的两种解释：① 它的懒加载由别人的 IntersectionObserver 根驱动，普通 `scrollTop` 不触发；
-② 图确实被请求了，但 CDN 在 6 s 静置窗口内没传完（本轮未回传 `pending`，下一版已把这个字段透传）。
+
+之后又试了三轮（2026-12-01 深夜，每轮 1–2 额度）：
+
+| 尝试 | 结果 |
+|---|---|
+| 容器滚动 + 内层列识别 | `steps 4, moved 3356, loaded 2/22, pending 12` |
+| 内核侧"未就绪再试一次"（等 content script 注入） | 注入因此稳定命中（`ok: true`），但要的是图不是动作 |
+| 逐图 `scrollIntoView` | `loaded 5/22, pending 9`，抓取仍 849 KB、0 张正图 |
+| 抓取前再等 2.5 s | 不变：那 9 张**不是慢，是卡住**（11 s 后仍未 complete） |
+
+结论：Springer 的 `<picture><source …><img loading="lazy">` 在自动读取的会话里请求会挂起，
+`scrollIntoView` 只能唤醒其中一部分；要追下去得抓 packet/CDP 看这 9 个请求卡在哪一层，
+成本高于收益。**口径不变**：Springer 需读者手动滚一次（或走 `snapshot` 抓当前标签页）。
 
 **当前口径**：`assets=true` 对 Wiley / Elsevier 有效；Springer 仍需读者在浏览器里手动滚一次
 （`snapshot` 抓当前标签页那条路本来就不限域名，ADR 0018）。`page2md` 会照旧告警
