@@ -4,6 +4,17 @@ All notable changes to this project are documented here.
 Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 Versioning: [Semantic Versioning](https://semver.org/).
 
+## [0.17.1] - 2026-12-02
+
+### Fixed — 判据收紧后剩下的边角
+
+* 图的下限从 20 KB 收到 **8 KB**：MDPI 的 550px 流程图只有约 15 KB，之前被当成图标丢掉；
+* 文件名在没有可读图注时按**发布方自己的编号**命名（`…-g002-550.jpg` → `fig-02`），不再退化成位置号；
+* 图注容器不再只看 `<img>` 的祖先：向上 5 层并检查相邻兄弟节点里的 `[class*=caption]`（MDPI 的图注就在兄弟节点）；
+* `alt` ≥ 40 字符且文件名像图时也认作图——MDPI 的 `alt` 本身就是图注正文。
+
+`background-0.17.1.js`。
+
 ## [0.17.0] - 2026-12-01
 
 ### Added — 抓图回到 CDP 读网络层，基准是 0.15.0

@@ -341,7 +341,7 @@ async function collectFigures(tabId) {
 // uses (`SCI-Figure-Extractor/capture.js:983-1031`), so the selected images are the ones the
 // article actually shows — in document order, with their caption — instead of a logo, a
 // recommended-article thumbnail and a hit counter (measured: 4 saved, 1 of them a figure).
-const FIGURE_MIN_BYTES = 20_000;
+const FIGURE_MIN_BYTES = 8_000;
 const FIGURE_MIN_WIDTH = 180;
 const FIGURE_MIN_HEIGHT = 120;
 
@@ -352,11 +352,25 @@ function figureCollectorSource() {
       const url = image.currentSrc || image.src || "";
       if (!url || !image.complete || !image.naturalWidth) continue;
       const host = image.closest("figure") || image.closest("[id*=fig],[class*=fig]") || null;
-      // Not every publisher uses figcaption: MDPI keeps its caption in div.html-caption, and
-      // reading only figcaption dropped every MDPI figure for want of a caption.
-      const caption = host
+      // Not every publisher uses figcaption, and not every caption is *inside* the image's own
+      // container: MDPI puts the picture in div.html-fig-wrap and the caption in a sibling.
+      // Walk up a few levels and look sideways before giving up.
+      let captionNode = host
         ? host.querySelector("figcaption, [class*=caption], [id*=caption]")
         : null;
+      if (!captionNode) {
+        let node = image.parentElement;
+        for (let depth = 0; node && depth < 5 && !captionNode; depth += 1) {
+          captionNode =
+            node.querySelector("figcaption, [class*=caption], [id*=caption]") ||
+            (node.nextElementSibling &&
+              node.nextElementSibling.matches("[class*=caption],[id*=caption]")
+              ? node.nextElementSibling
+              : null);
+          node = node.parentElement;
+        }
+      }
+      const caption = captionNode;
       items.push({
         url,
         width: image.naturalWidth,
@@ -567,7 +581,7 @@ async function selectFigures(tabId) {
     // which says nothing about why `…-fig-0001-m.jpg` was refused (measured 2026-12-02).
     samples.push({
       reason,
-      figureLike: /fig[-_]?\d{1,2}/i.test(String(item.url || "")),
+      figureLike: /fig[-_]?\d{1,2}|[-_]g\d{2,3}/i.test(String(item.url || "")),
       host: String(item.host || "").slice(0, 80),
       caption: String(item.caption || "").slice(0, 60),
       alt: String(item.alt || "").slice(0, 40),
@@ -580,7 +594,11 @@ async function selectFigures(tabId) {
     const host = String(item.host || "");
     const name = String(item.url || "").split("/").pop();
     const isAbstract = ABSTRACT.test(`${caption} ${alt} ${host} ${name}`);
-    const isFigure = CAPTION.test(caption) || CAPTION.test(alt);
+    // A long `alt` on an image whose file name says "figure" is a description of a figure, even
+    // when the page never wrote "Fig. N" anywhere near it (MDPI: alt = the caption text).
+    const longAlt =
+      alt.trim().length >= 40 && /fig[-_]?\d{1,2}|[-_]g\d{2,3}/i.test(`${name} ${host}`);
+    const isFigure = CAPTION.test(caption) || CAPTION.test(alt) || longAlt;
     if (NOISE.test(`${host} ${caption} ${alt} ${name}`)) {
       stats.dropped += 1;
       note(item, "noise");
@@ -638,6 +656,11 @@ async function selectFigures(tabId) {
   stats.samples = samples.filter((item) => item.figureLike).slice(0, 4).concat(
     samples.filter((item) => !item.figureLike).slice(0, 2),
   );
+  // What the network actually delivered, when nothing was kept: "0 figures" is only honest if
+  // the answer also says whether the responses existed at all (MDPI: 9 seen, 0 kept).
+  if (!selected.length) {
+    stats.seen_urls = captured.slice(0, 6).map((item) => String(item.url || "").split("/").pop());
+  }
   return { figures: selected, stats };
 }
 

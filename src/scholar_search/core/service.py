@@ -653,17 +653,21 @@ def _figure_suffix(url: str, mime: str) -> str:
     return known or ".bin"
 
 
-def _figure_name(caption: str, position: int) -> str:
+def _figure_name(caption: str, position: int, url: str = "") -> str:
     """Name the file after the figure it is: `fig-06.png` for a caption that says "Fig. 6".
 
     Position is the fallback, not the default: on an article whose figures are 1-4, 6, 7 the file
     called `figure-05.png` was Fig. 6, which is exactly the sort of off-by-one a reader notices
-    before the code does.
+    before the code does. When the page has no readable caption (MDPI), the publisher's own file
+    name carries the number (`…-g002-550.jpg` is Fig. 2).
     """
 
     match = re.search(r"(?:fig(?:ure)?\.?\s*)(\d{1,2})", caption or "", re.IGNORECASE)
     if match:
         return f"fig-{int(match.group(1)):02d}"
+    from_url = re.search(r"[-_]g(\d{2,3})(?=[-_.]|$)", url or "", re.IGNORECASE)
+    if from_url:
+        return f"fig-{int(from_url.group(1)):02d}"
     return f"figure-{position:02d}"
 
 
@@ -2638,7 +2642,7 @@ class ScholarService:
             if not payload:
                 skipped.append({"url": url, "reason": "no_body"})
                 continue
-            name = f"{_figure_name(caption, position)}{_figure_suffix(url, mime)}"
+            name = f"{_figure_name(caption, position, url)}{_figure_suffix(url, mime)}"
             assets_dir.mkdir(parents=True, exist_ok=True)
             (assets_dir / name).write_bytes(payload)
             total += len(payload)
