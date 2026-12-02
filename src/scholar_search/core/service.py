@@ -1454,7 +1454,17 @@ class ScholarService:
             # 5 of 5 on the next). One more navigation, charged as one — never a silent refetch.
             again = self._read_page(url=url, doi=doi, refresh=True, view=view, assets=True)
             if _figures_saved(again) > _figures_saved(answer):
-                again["figures_retry"] = {"attempted": True, "saved_before": _figures_saved(answer)}
+                # Two navigations were billed; the answer must say so. Reporting one was a lie
+                # the ledger would contradict (the retry did not disappear from the counter).
+                charged = int(answer.get("quota_charged") or 0) + int(
+                    again.get("quota_charged") or 0
+                )
+                again["quota_charged"] = charged
+                again["figures_retry"] = {
+                    "attempted": True,
+                    "saved_before": _figures_saved(answer),
+                    "quota_charged": charged,
+                }
                 answer = again
         answer["job_id"] = job_id
         answer["stage"] = _page_stage(answer)

@@ -4,6 +4,15 @@ All notable changes to this project are documented here.
 Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 Versioning: [Semantic Versioning](https://semver.org/).
 
+## [0.17.3] - 2026-12-02
+
+### Fixed — 自动重读时把两次导航的额度都算上
+
+0.17.2 的重读确实发了第二次导航，答案却仍写 `quota_charged: 1`——账本与小票不一致。现在把两次
+的计入合计，`figures_retry.quota_charged` 也一并写明。
+
+`background-0.17.3.js`。
+
 ## [0.17.2] - 2026-12-02
 
 ### Fixed — 缓存命中导致"图在页面里、却没被抓到"
