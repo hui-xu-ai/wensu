@@ -671,6 +671,18 @@ def _figure_name(caption: str, position: int, url: str = "") -> str:
     return f"figure-{position:02d}"
 
 
+def _figures_saved(answer: dict[str, Any]) -> int:
+    """How many figures a read answer says it wrote."""
+
+    figures = answer.get("figures")
+    if not isinstance(figures, dict):
+        return 0
+    try:
+        return int(figures.get("saved") or 0)
+    except (TypeError, ValueError):
+        return 0
+
+
 class ScholarService:
     def __init__(
         self,
@@ -1435,12 +1447,37 @@ class ScholarService:
             return self._resume_page(resume)
         job_id = uuid.uuid4().hex[:12]
         answer = self._read_page(url=url, doi=doi, refresh=refresh, view=view, assets=assets)
+        retry = self._figures_want_retry(answer)
+        if retry:
+            # A cache hit emits no `Network.responseReceived`, so a figure that *is* on the page
+            # never reaches the capture (measured on Wiley 2026-12-02: 2 of 5 on a cached load,
+            # 5 of 5 on the next). One more navigation, charged as one — never a silent refetch.
+            again = self._read_page(url=url, doi=doi, refresh=True, view=view, assets=True)
+            if _figures_saved(again) > _figures_saved(answer):
+                again["figures_retry"] = {"attempted": True, "saved_before": _figures_saved(answer)}
+                answer = again
         answer["job_id"] = job_id
         answer["stage"] = _page_stage(answer)
         answer["evidence"] = _page_evidence(answer)
         answer["terminal"] = _page_terminal(answer)
         self._note_job(answer)
         return _page_full_text(answer)
+
+    def _figures_want_retry(self, answer: dict[str, Any]) -> bool:
+        """True when the page named figures the network never reported (cache hit, usually).
+
+        Deliberately narrow: only the figures path, only when the DOM had figure candidates and
+        the worker says some had no response at all. A read that asked for no figures is never
+        repeated, and a read that got everything is never repeated either.
+        """
+
+        figures = answer.get("figures")
+        if not isinstance(figures, dict):
+            return False
+        stats = figures.get("stats") or {}
+        if not isinstance(stats, dict):
+            return False
+        return int(stats.get("no_response") or 0) > 0
 
     def warm_up(self, targets: Sequence[str]) -> dict[str, Any]:
         """Open one article per publisher in a kept tab, for the person to click through.

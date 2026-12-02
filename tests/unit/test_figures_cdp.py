@@ -12,7 +12,7 @@ import json
 from pathlib import Path
 
 from scholar_search.core.params import validate_params
-from scholar_search.core.service import _figure_suffix
+from scholar_search.core.service import _figure_name, _figure_suffix, _figures_saved
 from scholar_search.page2md import _adopt_figures, _count_fetched
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -31,6 +31,19 @@ def test_the_extension_holds_the_permission_the_reader_needs() -> None:
 
     assert "debugger" in manifest["permissions"]
     assert "pageCapture" in manifest["permissions"]
+
+
+def test_a_read_is_repeated_only_when_figures_had_no_response() -> None:
+    cached = {"figures": {"saved": 2, "stats": {"no_response": 3, "kept": 2}}}
+    complete = {"figures": {"saved": 5, "stats": {"no_response": 0, "kept": 5}}}
+    no_figures = {"figures": None}
+
+    assert _figures_saved(cached) == 2
+    assert _figures_saved(complete) == 5
+    assert _figures_saved(no_figures) == 0
+    assert _figure_name("Figure 6Open in figure viewer", 5, "") == "fig-06"
+    assert _figure_name("", 1, "https://x/sensors-26-01303-g002-550.jpg") == "fig-02"
+    assert _figure_name("", 3, "https://x/photo.jpg") == "figure-03"
 
 
 def test_a_figure_keeps_the_suffix_the_bytes_have() -> None:

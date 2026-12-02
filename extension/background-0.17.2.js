@@ -575,7 +575,9 @@ async function selectFigures(tabId) {
   const selected = [];
   const usedPaths = new Set();
   const samples = [];
+  const reasons = {};
   const note = (item, reason) => {
+    reasons[reason] = (reasons[reason] || 0) + 1;
     // Keep every drop until the end, then show the figure-looking ones first: the first five
     // drops on a Wiley page are a header logo, a mobile logo, a journal cover and two PDF icons,
     // which says nothing about why `…-fig-0001-m.jpg` was refused (measured 2026-12-02).
@@ -656,6 +658,10 @@ async function selectFigures(tabId) {
   stats.samples = samples.filter((item) => item.figureLike).slice(0, 4).concat(
     samples.filter((item) => !item.figureLike).slice(0, 2),
   );
+  // Counted, not just sampled: the kernel decides whether one more navigation is worth it from
+  // `no_response` alone (a cached page names figures whose responses never happened).
+  stats.reasons = reasons;
+  stats.no_response = reasons.no_response || 0;
   // What the network actually delivered, when nothing was kept: "0 figures" is only honest if
   // the answer also says whether the responses existed at all (MDPI: 9 seen, 0 kept).
   if (!selected.length) {

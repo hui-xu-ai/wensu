@@ -4,6 +4,17 @@ All notable changes to this project are documented here.
 Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 Versioning: [Semantic Versioning](https://semver.org/).
 
+## [0.17.2] - 2026-12-02
+
+### Fixed — 缓存命中导致"图在页面里、却没被抓到"
+
+命中磁盘缓存的图片不会产生 `Network.responseReceived`，worker 于是记不到请求：Wiley 同一篇
+第一次读 `2/5`、第二次 `5/5`（实测 2026-12-02）。现在 worker 按原因计数（`stats.reasons`、
+`stats.no_response`），内核在"DOM 里有图但一条响应都没有"时**自动再读一次**——第二次导航照实
+计 1 额度，答案里标 `figures_retry: {attempted, saved_before}`，不静默重发请求。
+
+`background-0.17.2.js`。
+
 ## [0.17.1] - 2026-12-02
 
 ### Fixed — 判据收紧后剩下的边角
