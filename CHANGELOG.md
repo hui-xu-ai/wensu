@@ -4,6 +4,16 @@ All notable changes to this project are documented here.
 Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 Versioning: [Semantic Versioning](https://semver.org/).
 
+## [0.17.4] - 2026-12-02
+
+### Fixed — 重读的两个边角
+
+* 重读门槛从 
+o_response > 0 提到 **≥2**：1 条通常只是某张边角图（封面/摘要），不值得多一次导航；
+* 重读没有带来更多图时也照样记账：igures_retry.attempted = true，quota_charged 合计两次导航。
+
+`background-0.17.4.js`。
+
 ## [0.17.3] - 2026-12-02
 
 ### Fixed — 自动重读时把两次导航的额度都算上

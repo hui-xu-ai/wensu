@@ -1453,19 +1453,25 @@ class ScholarService:
             # never reaches the capture (measured on Wiley 2026-12-02: 2 of 5 on a cached load,
             # 5 of 5 on the next). One more navigation, charged as one — never a silent refetch.
             again = self._read_page(url=url, doi=doi, refresh=True, view=view, assets=True)
+            # Two navigations were billed whichever way this went, and the answer must say so.
+            charged = int(answer.get("quota_charged") or 0) + int(again.get("quota_charged") or 0)
             if _figures_saved(again) > _figures_saved(answer):
-                # Two navigations were billed; the answer must say so. Reporting one was a lie
-                # the ledger would contradict (the retry did not disappear from the counter).
-                charged = int(answer.get("quota_charged") or 0) + int(
-                    again.get("quota_charged") or 0
-                )
                 again["quota_charged"] = charged
                 again["figures_retry"] = {
                     "attempted": True,
                     "saved_before": _figures_saved(answer),
+                    "saved_after": _figures_saved(again),
                     "quota_charged": charged,
                 }
                 answer = again
+            else:
+                answer["quota_charged"] = charged
+                answer["figures_retry"] = {
+                    "attempted": True,
+                    "saved_before": _figures_saved(answer),
+                    "saved_after": _figures_saved(again),
+                    "quota_charged": charged,
+                }
         answer["job_id"] = job_id
         answer["stage"] = _page_stage(answer)
         answer["evidence"] = _page_evidence(answer)
@@ -1487,7 +1493,9 @@ class ScholarService:
         stats = figures.get("stats") or {}
         if not isinstance(stats, dict):
             return False
-        return int(stats.get("no_response") or 0) > 0
+        # A cache hit loses several figures at once; a single missing response is usually one
+        # edge image (a cover, an abstract) and not worth another navigation.
+        return int(stats.get("no_response") or 0) >= 2
 
     def warm_up(self, targets: Sequence[str]) -> dict[str, Any]:
         """Open one article per publisher in a kept tab, for the person to click through.
