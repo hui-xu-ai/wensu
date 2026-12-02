@@ -1,0 +1,33 @@
+fix: 修完 0.14.4 验收报告的 P1–P7 与 P9-③，发 0.14.5
+
+主题
+- P1 零命中不再报成 query.rejected：诊断只读渠道声明的告警元素（新增 alert_selector），
+  「告警不是拒绝 ⇒ 就是零命中」不依赖词表，任何 UI 语言都成立；query_error 不再认检索
+  帮助面板里的通用词（布尔运算符）。
+- P3 结果等待改 1.2 s 分片轮询、片间读一次告警，谁先到用谁：真正的等待 10.8 s → 1.7 s。
+  单次早探被真机否掉——点击后告警还没进 DOM，那一次 2 ms 就通过、什么也没看到。
+- P4 goto 带内核的 halt_url_markers/halt_titles，扩展在导航途中并行盯 URL/标题，命中并
+  持续 1.5 s 即停止等待（宽限留给自解的质询，ADR 0025）。
+- P5 撞墙提示改为「过墙后重调 page_read（open-tab，0 额度）」，三处文案同步。
+- P6 坏 DOI 单独 doi_not_found（认 title/H1），不落盘、只扣 1、提示改 DOI 而不是去登录。
+- P7 每次扣费写一行 state/quota-ledger-<day>.jsonl（ts/channel/verb/amount/used，无页面
+  内容），账本写不了也不影响扣费。
+- P9-③ 归档目录名 = 标题前 60 字符 + URL 的 8 位哈希，同系列文章不再互相覆盖。
+
+验证
+- release-check 十门全绿（versions/tool-schema/changelog/tests/lint/format/types/plans/
+  assets/artifacts，wheel 0.14.5 含两个渠道）；mypy --strict、ruff 干净。
+- 真机（仓库代码借桥 + 隔离家目录 wensu-test-home）跑完整一轮：WoS 正常检索 10 条 15.7 s、
+  零命中 8.6 s→no_match、错检索式 8.9 s→站点原句、CNKI 9.4 s→5/131、detail+export→RIS
+  1,893 B、page_read(10.3390/s26041303)→ok 2 额度 639 KB 且目录名
+  …MXen-74ceeffb、page2md→31,849 B、坏 DOI 9.4 s→doi_not_found 扣 1 不落盘、额度账本
+  9 笔且只有 7 个允许键。
+- 未验：P4 的提前退出真机未触发（撞到的墙自己完成了加载）；P9-① 长公式截断、P9-② 图片
+  外链未本地化未做（真机 warnings 里仍能看到）。
+
+影响面
+- goto 新增两个参数（opaque 标记列表）：包与宿主必须同版本，否则宿主报 policy.params
+  （ADR 0025 兼容性一节）。
+- 新文件 state/quota-ledger-<day>.jsonl；pages/<slug> 目录名变化，旧目录与页面缓存路径不受
+  影响。
+- 无数据迁移、无接口破坏；回滚 = 删 CHANGELOG 条目并回退 tag。

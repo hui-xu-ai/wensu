@@ -1,0 +1,23 @@
+fix: 首导航不再假报 policy.domain；服务端脚本名随版本走（0.14.7）
+
+主题
+- 三处让 goto 在页面还没导航时就判 policy.domain 的原因，一起修掉：
+  1) 0.14.5 的回归：gateWatch 无标记时返回「已决」promise，race 瞬间胜出，waitNavigated 与
+     waitComplete 被整个丢弃 → 改为 promise: null，直接 await 真正的等待；
+  2) Edge 对遗留工作页的 tabs.update 抛 "Navigation rejected." → 该次导航重试一次；
+  3) update 被接受却什么也没发生（标签页仍非 http 页面）→ 自己开一个标签页，仍失败才报
+     navigation.stalled，并带上 diagnostics（上次的 URL / 新页 id / 最终 URL）；
+     并且「导航到本来就在的那一页」不算停滞（按 origin+path 判同一文档）。
+- 服务端脚本文件名改为 background-<version>.js：Edge 按文件名缓存 service worker，同名改动
+  重启也不生效（2026-11-25 实测：连改五轮都在测没人执行的旧脚本）。新测试
+  test_service_worker_cache_busting.py 卡住「名字/版本/打包清单」三者一致。
+
+验证
+- release-check 十门全绿（wheel 0.14.7，73 文件、两渠道在包内）；pytest/ruff/mypy 干净。
+- 假 chrome 探针 7 个场景全绿：撞墙 1.57 s 提前退出、自解不误报、晚提交不误判、被拒更新重试
+  （319 ms）、空白页自建标签、已在目标页不算停滞、无标记路径不变。
+- 真机：换名后第一次导航即 ok（2.1 s，Web of Science 200），此前同名部署下连续复现失败。
+
+影响面
+- 扩展脚本改名（manifest + pyproject 的 force-include 同步）；无参数、无数据迁移。
+- 发布清单里多了一步「worker 改名」，已由测试与 assets 门双重把关。

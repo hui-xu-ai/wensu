@@ -1,0 +1,15 @@
+fix(extension): 声明 storage 权限，否则 goto 一律报 chrome.storage undefined（0.13.2）
+
+现象：刷新扩展副本后，page_read 第 1 步就失败：
+  goto failed: Cannot read properties of undefined (reading 'session') (stage navigate.open)
+普通 goto（不带新参数）同样失败 ⇒ 与"首页临时标签页"改动无关。
+根因：workTab() 用 chrome.storage.session 记住工作标签页，而 manifest 从未声明 storage；
+浏览器里之前加载的是 0.12.48 老副本（把 tab id 放在变量里），所以这个缺陷一直被掩盖。
+
+改法：permissions 增加 "storage"。
+
+另一处经验（写进 CHANGELOG）：wensu assets --target <在用目录> --force 会整棵替换资产目录，
+把同目录里生成的文件（com.scholar.search.json / scholar-host.exe / python-path.txt）一起删掉，
+原生宿主注册随之失效 ⇒ 必须先 assets 再 setup，不能反过来。
+
+验证：release-check 11/11；tests 456 passed；真实链路待重载扩展后用 work/scratch/probe-goto.py 复验。

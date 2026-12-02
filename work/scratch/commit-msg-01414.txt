@@ -1,0 +1,25 @@
+feat: 图片随抓取回包一起返回，出版社页面加 content script（0.14.14）
+
+主题
+前两版把每一块都证明了却什么都交付不了：冷缓存抓到空壳（status: no_html），找到的图也到不了盘。
+两者根因同形——工具在猜，而不是问浏览器。这一版都修掉：
+1. 出版社页面加 content script（content/readiness.js，覆盖 ADR 0019 的 25 家域名）：
+   按浏览器自己的判断报「正文就绪」（article/section[id] 存在且正文 ≥1500 字符，最多等 12 秒），
+   然后逐屏滚动一遍触发懒加载。goto 带 assets 时先走一遍（预算 20 秒）；没有该脚本的站点立刻返回，
+   回退到原来的停表策略。
+2. 图片字节随抓取回包一起返回（上限 1.2 MB；回包 2 MB，页面自身首片约 256 KB）。
+   按索引读回连续三次真机失败（snapshot.expired），而字节本已在手——不再依赖捕获跨消息存活；
+   装不下的仍可按索引读，失败如实记进 figures.skipped。
+3. page2md 按文件名主干匹配：页面 <img src> 写 -g001-550.jpg，浏览器下载的是 -g001-550.webp，
+   按整串 URL 匹配首次真机一张都对不上。
+
+验证
+- release-check 十门全绿（wheel 0.14.14，75 文件，含 readiness.js）。
+- 真机（冷缓存，MDPI 10.3390/s26041303，10.8 s）：saved 9、146,831 字节，含论文插图 g001–g004，
+  skipped 1（追踪信标）；page.md 里对应链接变为 assets/08.webp，md/assets 9 个文件 + index.json。
+- 单测：figures 报告（脚本化适配器，含 inline 路径）、扩展名映射、落盘与 index、主干匹配、
+  探针 4 项（附着顺序/过滤/inline 回包/离体）；pytest 66 项全过。
+
+影响面
+出版社域名加入 content_scripts.matches（权限面扩张，已由 ADR 0026 修订 1 记录）；worker 改名
+background-0.14.14.js。

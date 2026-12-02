@@ -4,6 +4,67 @@ All notable changes to this project are documented here.
 Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 Versioning: [Semantic Versioning](https://semver.org/).
 
+## [0.17.4] - 2026-12-02
+
+### Fixed — 重读的两个边角
+
+* 重读门槛从 
+o_response > 0 提到 **≥2**：1 条通常只是某张边角图（封面/摘要），不值得多一次导航；
+* 重读没有带来更多图时也照样记账：igures_retry.attempted = true，quota_charged 合计两次导航。
+
+`background-0.17.4.js`。
+
+## [0.17.3] - 2026-12-02
+
+### Fixed — 自动重读时把两次导航的额度都算上
+
+0.17.2 的重读确实发了第二次导航，答案却仍写 `quota_charged: 1`——账本与小票不一致。现在把两次
+的计入合计，`figures_retry.quota_charged` 也一并写明。
+
+`background-0.17.3.js`。
+
+## [0.17.2] - 2026-12-02
+
+### Fixed — 缓存命中导致"图在页面里、却没被抓到"
+
+命中磁盘缓存的图片不会产生 `Network.responseReceived`，worker 于是记不到请求：Wiley 同一篇
+第一次读 `2/5`、第二次 `5/5`（实测 2026-12-02）。现在 worker 按原因计数（`stats.reasons`、
+`stats.no_response`），内核在"DOM 里有图但一条响应都没有"时**自动再读一次**——第二次导航照实
+计 1 额度，答案里标 `figures_retry: {attempted, saved_before}`，不静默重发请求。
+
+`background-0.17.2.js`。
+
+## [0.17.1] - 2026-12-02
+
+### Fixed — 判据收紧后剩下的边角
+
+* 图的下限从 20 KB 收到 **8 KB**：MDPI 的 550px 流程图只有约 15 KB，之前被当成图标丢掉；
+* 文件名在没有可读图注时按**发布方自己的编号**命名（`…-g002-550.jpg` → `fig-02`），不再退化成位置号；
+* 图注容器不再只看 `<img>` 的祖先：向上 5 层并检查相邻兄弟节点里的 `[class*=caption]`（MDPI 的图注就在兄弟节点）；
+* `alt` ≥ 40 字符且文件名像图时也认作图——MDPI 的 `alt` 本身就是图注正文。
+
+`background-0.17.1.js`。
+
+## [0.17.0] - 2026-12-01
+
+### Added — 抓图回到 CDP 读网络层，基准是 0.15.0
+
+`page_read(assets=true)` 现在让扩展在**导航之前** attach `debugger`，收 `Network.responseReceived`
+里的图片响应，再用 `Network.getResponseBody` 取**网络已下载的字节**，按 token 分片回传，内核写入
+`pages/<DOI>/assets/figure-NN.<ext>` + `index.json`（含 sha256），`page2md` 把 Markdown 指向本地文件。
+
+- 上限沿用 ADR 0026：12 张 / 单张 1.2 MB / 合计 8 MB；跳过 <4 KB 信标与 `urn:` 公式图。
+- `finally` 必 `detach` + 120 s 看门狗；`assets` 默认关闭。
+- 答案新增 `figures: {saved, bytes, dir, skipped, reason}`，`None` 表示本次没要求抓图——
+  "关掉了"和"要了但没有"必须可区分。
+- 扩展新增 `debugger` 权限（见 ADR 0032）。
+
+0.16.x 的"滚动催图 + MHTML"路线作废：同机实测 Springer 0/7、Elsevier 7/7、Wiley 4/4，
+根因是 `pageCapture` 只带渲染进程已解码的资源。那套实现与实测数据存放在私库
+`D:\Python\DeepSeek\Private\wensu-scroll-fallback\`，仅作开发记忆。
+
+`background-0.17.0.js`（缓存破坏规则要求文件名带版本）。
+
 ## [0.14.16] - 2026-11-25
 
 ### Removed — the experimental figures feature and every permission it needed
@@ -35,55 +96,6 @@ carried the flag, and the entry above originally claimed both. Corrected here ra
 edited, because 0.14.16 is already published.)
 
 `background-0.14.16.js`, as the cache-busting rule requires.
-
-## [0.16.1] - 2026-12-01
-
-### Fixed — "it worked here" did not survive an install
-
-0.16.0 shipped `scroll_pass` and verified it on a hand-patched install. On a released install the
-action answered `content_not_ready` on every publisher, and the fail-soft path turned that into a
-silently figureless page.
-
-The cause was a stale extension: the browser was still running the previous build, and the
-extension details page listed the previous 26-site manifest — the one observable that told the two
-apart. **Not** a permission grant: a reload of an unpacked extension keeps its site access, and one
-reload after the rebuild was enough. Three changes remain worth keeping:
-
-* the worker tells the two failures apart — `content_script_missing` (no receiver at all) from
-  `content_not_ready` — and `readiness.scroll` carries the fix to look for, so a stale build reads
-  as "the page has no listener", not as "the article has no figures";
-* the injected sites are cut from all 26 curated publishers to the **eight measured to lazy-load**
-  (Wiley, Springer, Nature, ScienceDirect, ACS, RSC, MDPI, PNAS) — narrower by measurement, not by
-  the diagnosis above;
-* `wensu setup` prints where site access lives, next to the reload reminder.
-
-`background-0.16.1.js`, as the cache-busting rule requires.
-
-## [0.16.0] - 2026-12-01
-
-### Added — a read can walk the article so lazily loaded figures are really requested
-
-`pageCapture` only carries what the renderer already has, and figures below the fold are
-`loading="lazy"`. Measured on one Wiley article (`10.1002/pen.23634`): an automated read held
-**1 of 12** figures, while a reader's own session held all 12. `page_read(assets=true)` now runs
-`scroll_pass` after readiness and before the capture: a content script on the curated publisher
-domains advances every scrollable container (Wiley scrolls an inner column, not the window), waits
-for the images it triggered, and returns to the top. Live: Wiley **12/12**, Elsevier **6/6**,
-Springer still partial — its figures sit on `media.springernature.com` and did not load (ADR 0032).
-
-Permissions: `host_permissions` and one `content_scripts` entry now cover the 26 curated
-publishers — **no `debugger`**. `assets` is off by default, so a read that does not ask for figures
-behaves exactly as before.
-
-### Fixed — figures the capture already carried, and the ones it did not
-
-The converter now recognises `<figure>`-less layouts (MDPI's `div.html-fig-wrap`), matches an image
-part by file-name stem and by size variant (`-g001.png` ⇄ `-g001-550.webp`), labels a caption from
-the file name when the page prints none, orders the list by figure number, and stops treating
-display math as a figure. A corpus audit over 62 captures: MDPI 0 → 4 figures, Wiley 77 → 117
-lines, and "N images are still links" now names the figure numbers instead of counting them.
-
-`background-0.16.0.js`, as the cache-busting rule requires.
 
 ## [0.15.0] - 2026-11-27
 
@@ -410,8 +422,8 @@ pages/A-chemotactic-microrobot-with-integrated-iridescent-surface-ae7b52ea/page.
 只传 `url` 时 `identifier` 是空串，而身份判断拿页面自报的 DOI 去和它比：
 
 ```python
-wanted = identifier.casefold()          # ""
-declared_doi.casefold() == wanted       # 任何真实 DOI 都不等于空串
+wanted = identifier.casefold()  # ""
+declared_doi.casefold() == wanted  # 任何真实 DOI 都不等于空串
 ```
 
 于是一次**地址完全相同、PII 相同、`capture_navigation: match`** 的 ScienceDirect 捕获被判

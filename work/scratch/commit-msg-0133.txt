@@ -1,0 +1,23 @@
+fix(0.13.3): 修测试报告 D1–D5 / E2 / E4
+
+D1（安全）人机校验墙：pageprobe 先判 challenge（URL 特征 __cf_chl_rt_tk、
+/cdn-cgi/challenge-platform/ 优先，正文标记 Ray ID / challenge-platform /
+__cf_chl_opt / 请稍候 兜底）→ status=blocked, reason=challenge, 带 signal；
+_still_rendering 对 wall 为 False（不再二次抓取）；_page_next 改为"在浏览器里
+完成校验后再调用"，不再让用户去登录。
+
+D2 WoS 导出路径：sort_actions(order, capture=False)，导出路径不再等
+#wensu-wos-capture（全球站点不抬该标记，site_sort=date|citation 必在 7/19 步超时、
+白扣 5 额度）；镜像路径保留等待。
+
+D3/D4/D5 扩展标签页生命周：首页参照页改为"覆盖成 about:blank 并保留"（不再是关闭），
+文章与后续检索复用同一张标签页；workTab 只驱动自己记录的标签页，缺失时新建
+about:blank，不再征用用户正在读的页面；新建标签页不再硬编码 sciencedirect。
+
+E2 page2md 的 trafilatura 改可选（缺失时 engine=sections + trafilatura_missing，
+markitdown 回退可用）。E4 blocked 返回体补 quota_charged。
+
+验证：报告里 13 个 xfail(strict) 全部转正并删除标记；全量 481 passed；
+release-check 11/11；ruff/mypy 干净；扩展 tests/js/tab_lifecycle_probe.js 用真实
+background.js 复验（adopted_foreign_tab=false、fallback=about:blank、
+home_tab_survived=true、unexpected_hosts=[]）。

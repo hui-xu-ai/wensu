@@ -1,0 +1,24 @@
+feat!: 撤除实验性抓图功能与其全部权限，只留窗口修复（0.14.16）
+
+撤回（BREAKING：page_read 不再有 figures 参数）
+`figures` 从未稳定：读图依赖三个都不由工具掌握的前提——窗口必须可见（Chromium 不绘制被遮挡的
+渲染进程，图就不会被请求）、图片必须真的走网络（命中缓存就没有 response 事件）、内核与扩展的时序
+必须对齐。同一篇 MDPI 跨五个构建实测：9 张 → 4 → 4 → 0，连续抓取还会 bridge.timeout。
+- page_read 去掉 figures；goto/snapshot 去掉 assets/asset；page2md 不再接管 assets/ 目录。
+- 扩展撤掉 debugger 权限与出版社域名（25 家）的 content_scripts；权限回到
+  nativeMessaging/storage/tabs/downloads/pageCapture，content script 只留知网与 WoS。
+- Markdown 保留出版社图片外链并如实给出 warning，不假装抓到过图。
+- 代码留在 git 历史（v0.14.14、v0.14.15）供以后重做；ADR 0026 标记「已撤回」并附实测表。
+
+保留并新增（窗口侧）
+- 扩展在把工作页移走后关闭来源窗口，但仅当其只剩浏览器内部页（about:blank/edge://newtab/
+  edge://welcome）——有用户自己的标签绝不动。真机验证：启动后只剩 1 个最小化窗口。
+- 启动加 --hide-crash-restore-bubble，避免强杀后弹「还原页面」。
+
+验证
+- release-check 十门全绿（wheel 0.14.16，74 文件；assets 门确认 readiness.js 已不在包内）。
+- tools.json 由 dump-tools.py 重新生成，figures 命中 0。
+- pytest 51 项全过；ruff/mypy 干净。
+
+影响面：删除 figures 相关代码与测试（4 个文件）、扩展权限与 content_scripts 回退、worker 改名
+background-0.14.16.js。

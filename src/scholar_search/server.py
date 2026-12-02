@@ -870,6 +870,12 @@ def build_server(service: ScholarService) -> FastMCP:
         a build that opens the publisher's home page first costs 2, and a challenge wall costs
         only the navigations that ran. `quota_charged` / `quota_reason` say what it was.
 
+        `assets: true` also asks the extension for the **figure bytes the browser already
+        downloaded** (CDP `Network.getResponseBody`, ADR 0032): they are written to
+        `<page_dir>/assets/` and `figures` reports `{saved, bytes, skipped}` — `skipped` names
+        the images that could not be read, so a missing figure never reads as "no figure".
+        Off by default: the extension needs the `debugger` permission for it.
+
         Read `full_text` first: it is `true` only when the article body was actually read. When it
         is `false`, `full_text_reason` says why — `paywall`, `pdf_only`, `abstract_only`,
         `doi_not_found`, `unsupported_site` or `blocked` — and **none of those is proof that this
@@ -891,14 +897,6 @@ def build_server(service: ScholarService) -> FastMCP:
           the tab holds something that is not a web page, or `reason: "capture_mismatch"` when
           the captured page names a different DOI than the one requested (the tab moved between
           the navigation and the capture). Nothing was kept.
-
-        `assets: true` walks the article once before the capture, so figures the page loads
-        lazily (below the fold, `loading="lazy"`) are actually requested and land inside the
-        capture: `pageCapture` only carries what the renderer already has, which is why a fresh
-        read of one Wiley article held 1 of its 12 figures (ADR 0032). It adds no navigation and
-        costs no quota, about 1–7 s of wall time. A worker without the `scroll_pass` capability
-        answers `readiness.scroll.reason` instead of failing the read, and figures that still did
-        not load are named by `page2md` in its "still a link" warning.
 
         Nothing is clicked or typed, and a page that only shows a preview is reported as
         such rather than passed off as the article.

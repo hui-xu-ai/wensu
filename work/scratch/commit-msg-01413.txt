@@ -1,0 +1,19 @@
+fix: 图片抓取的四条修复，figures 报告始终回传（0.14.13）
+
+主题
+真机对着 MDPI 一篇（10.3390/s26041303）逐层定位，四条都改掉：
+1. 抓早了：1.2 s 时页面只有页眉站标，约 6 s 后四张论文图（g001–g004）才进网络
+   → figures=true 多等两次 2.4 s（单次 sleep 上限 3 s）。
+2. 12 张配额被 12 条 usercentrics 追踪像素吃光 → 按主机拉黑，4 KB 以下丢弃。
+3. 缓存响应 contentLength=0 使体积上限失效 → 改按解码后的字节结算。
+4. 「文章已在打开页」快捷路径跳过导航、调试器从未附着 → 请求图片时强制重新导航。
+另外 figures 字段现在始终存在（{saved, skipped, bytes, files}）。
+
+验证
+- release-check 十门全绿（wheel 0.14.13，74 文件）。
+- 新增 test_page_read_figures.py 3 项（脚本化适配器：报告回传、文件与 index.json 落盘、
+  无图时字段仍在）；figures_probe 4 项随新过滤调整；pytest 64 项全过。
+- 真机已证 asset0 返回真实字节（`<svg data-name="Layer 1"`，1256 B）。
+
+影响面
+只动扩展的图片筛选/等待与内核的等待与快捷路径；worker 按规则改名 background-0.14.13.js。

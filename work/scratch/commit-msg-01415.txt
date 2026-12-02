@@ -1,0 +1,24 @@
+fix: 公式侧三处修正（等 MathJax、放宽截断、说清缺什么）（0.14.15）
+
+主题
+先回答"有没有成熟工具能替代"这个问题：翻查 6 份真实产物，<math> 与 mjx-assistive-mml 全为 0，
+math_truncated 也全为 0——也就是说本批页面根本没有 MathML，任何 HTML→Markdown 转换器
+（pandoc / markdownify / html-to-markdown / markitdown）都无法还原 DOM 里不存在的 LaTeX。
+所以这一版只做能证明有价值的三件事：
+1. content/readiness.js 增加"等 MathJax 排版完成"（不再有空 mjx-lazy 壳、mjx-container 必须有子节点），
+   再触发抓取与滚动。MDPI 样本实测：空壳 313 → 51。
+2. MATH_MAX_CHARS 160 → 4000：它是安全上限，不是保真策略，长公式不该被砍尾。
+3. 警告文案改成事实陈述：页面未提供 MathML，Markdown 无对应 LaTeX（原先把建议写成
+   "让页面以原始 MathML 呈现"，读者无法执行）。
+仍不做的：MDPI/Cambridge 这类只出 SVG 的站点要 LaTeX 只能 OCR（texify/pix2tex 本地数百 MB 模型），
+保持"默认关闭的实验项"；Mathpix / Jina 等云端一律拒绝（会把正文发给第三方）。
+
+验证
+- release-check 十门全绿（wheel 0.14.15，75 文件）。
+- 真机：MDPI 抓取后 MHTML 里 mjx-lazy 由 313 降到 51，figures 仍 saved 9。
+- 单测：截断用例改为按 MATH_MAX_CHARS 现算长度（原来写死 500，上限提高后不再触发）；
+  pytest 66 项全过。
+
+影响面
+readiness.js（排版等待）、page2md 的截断上限与警告文案、一条测试；worker 改名
+background-0.14.15.js。

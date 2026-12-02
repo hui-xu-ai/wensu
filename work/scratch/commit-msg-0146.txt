@@ -1,0 +1,21 @@
+fix: goto 不再跳过自己的导航等待（0.14.6，修 0.14.5 引入的回归）
+
+主题
+- 0.14.5 的门禁守卫把「导航等待」和「没有墙可盯」的已决 promise 做了 race：只有 page_read
+  会带 halt 标记，所以其余每一次 goto（全部检索）都在瞬间输掉 race、把 waitNavigated 与
+  waitComplete 整个丢掉，然后在旧页面还在屏幕上时就回读标签页。
+- 后果：工作页不在该渠道域名内时（wensu browser start 之后的 about:blank、page_read 失败后
+  停在 doi.org），一个只是还没落地的导航被判 policy.domain —— 扣 1 额度、需要重试。
+- 修法：gateWatch 无标记时返回 promise: null，goto 改为 await 真正的等待，而不是 race 它。
+
+验证
+- release-check 十门全绿（wheel 0.14.6，两渠道在包内）；pytest/ruff/mypy 干净。
+- 假 chrome 探针新增 late_commit 用例并先红后绿：文档晚 2.5 s 落地时，改前 19 ms 返回
+  policy.domain、改后返回 ok 且 URL 正确；撞墙（永不完成）仍在 1.5 s 结束等待。
+- 真机：重启浏览器后第一次检索就成功（3 条、8 额度、cache_hit=false），改前必失败一次。
+
+影响面
+- 只动 extension/background.js 的 goto 等待（3 行逻辑 + 一处返回值语义）与探针/测试。
+- 无参数变化、无数据迁移；回滚 = 回退该文件。
+
+验证档位：单测 + 假 chrome 探针 + 真机首检。

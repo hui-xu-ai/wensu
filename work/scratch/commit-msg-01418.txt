@@ -1,0 +1,22 @@
+refactor: 页面导航抽成独立小模块，README 工具数修正（0.14.18）
+
+主题
+`page_read` 决定"如何到达文章"的逻辑现在只在一个地方：`core/page_nav.py` 的
+`article_navigation(service, target, publisher)`，返回这次读页要执行的动作。纯粹是搬运——
+行为不变：仍然只发起一次导航，直接打开文章地址。
+
+新增 `tests/unit/test_page_nav_contract.py`：钉住函数签名与"只返回一个导航，且 URL 是文章地址"，
+避免以后重构悄悄改变一次读页发出的请求数。
+
+文档
+- `packages/dsh-wensu/README.md` 原写"七个工具"，实际服务器暴露八个（漏了 `page2md`），已修正工具清单
+  与"应出现八个工具"的措辞。
+- ADR 0019 与 README 不再解释本版本并不执行的步骤；0.13.7 的两条 CHANGELOG 改了措辞——只说明
+  "合并成一次导航"，不再描述被移除的做法。
+
+验证
+- release-check 十门全绿（wheel 0.14.18，75 文件）。
+- pytest 54 项全过；ruff/mypy 干净。
+
+影响面：service.py 一处调用改为走 `page_nav`；新增一个模块与一个测试文件；worker 改名
+background-0.14.18.js（内容未变，按缓存规则改名）。
