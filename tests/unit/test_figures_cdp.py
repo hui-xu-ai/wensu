@@ -33,6 +33,28 @@ def test_the_extension_holds_the_permission_the_reader_needs() -> None:
     assert "pageCapture" in manifest["permissions"]
 
 
+def test_links_move_out_of_the_body_and_into_a_numbered_index() -> None:
+    from scholar_search.page2md import _strip_links
+
+    body = (
+        "See [the sensor paper](https://doi.org/10.1007/x) and "
+        "[https://doi.org/10.1007/x](https://doi.org/10.1007/x?utm_source=cnki#frag).\n"
+        "![Fig. 1](assets/fig-01.webp)\n"
+        "Also <https://example.org/a>.\n"
+    )
+
+    stripped, links = _strip_links(body)
+
+    # The link text survives, the URL does not; the same target keeps one number.
+    assert stripped.startswith("See the sensor paper[^1] and [^1].")
+    # An image pointing at a local file is not an external link and stays untouched.
+    assert "![Fig. 1](assets/fig-01.webp)" in stripped
+    assert "utm_source" not in stripped and "#frag" not in stripped
+    assert len(links) == 2
+    assert links[0] == {"n": "1", "text": "the sensor paper", "url": "https://doi.org/10.1007/x"}
+    assert links[1]["url"] == "https://example.org/a"
+
+
 def test_a_read_is_repeated_only_when_figures_had_no_response() -> None:
     cached = {"figures": {"saved": 2, "stats": {"no_response": 3, "kept": 2}}}
     complete = {"figures": {"saved": 5, "stats": {"no_response": 0, "kept": 5}}}

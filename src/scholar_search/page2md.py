@@ -25,6 +25,7 @@
 from __future__ import annotations
 
 import argparse
+import csv
 import email
 import hashlib
 import json
@@ -1309,6 +1310,73 @@ def _adopt_figures(markdown: str, source: Path, out: Path) -> str:
     return re.sub(r"!\[([^\]]*)\]\(([^)]+)\)", rewrite, markdown)
 
 
+_LINK_RE = re.compile(r"(?<!!)\[([^\]]*)\]\((https?://[^)\s]+)\)")
+_BARE_URL_RE = re.compile(r"(?<![\w/\"'=(])https?://[^\s<>\"'）)\]]+")
+# Query parameters that carry no bibliographic meaning: advertising and cache-busting stamps.
+_NOISE_PARAMS = re.compile(
+    r"(?:[?&](?:utm_[^=&]+|af0|adroll_[^=&]+|gclid|fbclid|ref|ref_src|spm|from)=[^&#]*)", re.I
+)
+
+
+def _clean_url(url: str) -> str:
+    """Drop the fragment and the tracking parameters; keep everything that identifies the target."""
+
+    text = url.split("#", 1)[0]
+    text = _NOISE_PARAMS.sub("", text)
+    text = re.sub(r"[?&]+$", "", text)
+    text = re.sub(r"\?&", "?", text)
+    return text
+
+
+def _strip_links(markdown: str) -> tuple[str, list[dict[str, str]]]:
+    """Replace外部链接 with `[^n]` and return the number → URL map for `links.csv`.
+
+    A reader (especially a model) pays for every URL character and almost never needs the URL it
+    is not clicking: measured 2026-12-03, URLs were 9.6 % of `page.md` (23.8 % on one MDPI paper).
+    The mapping keeps them recoverable by number instead of gone.
+    """
+
+    entries: list[dict[str, str]] = []
+    numbers: dict[str, int] = {}
+
+    def claim(target: str, text: str) -> int:
+        clean = _clean_url(target)
+        if clean in numbers:
+            return numbers[clean]
+        entries.append({"n": str(len(entries) + 1), "text": text.strip(), "url": clean})
+        numbers[clean] = len(entries)
+        return numbers[clean]
+
+    def on_link(match: re.Match[str]) -> str:
+        text, target = match.group(1), match.group(2)
+        number = claim(target, text)
+        label = text.strip()
+        # A link whose text *is* its URL (reference lists are full of them) would put the whole URL
+        # back into the body — the one thing this pass exists to remove.
+        if not label or label.startswith(("http://", "https://")) or label == target:
+            return f"[^{number}]"
+        return f"{label}[^{number}]"
+
+    def on_bare(match: re.Match[str]) -> str:
+        number = claim(match.group(0), "")
+        return f"[^{number}]"
+
+    stripped = _LINK_RE.sub(on_link, markdown)
+    stripped = _BARE_URL_RE.sub(on_bare, stripped)
+    return stripped, entries
+
+
+def _write_links(entries: list[dict[str, str]], out: Path) -> Path:
+    """`links.csv`: n, text, url — the index an agent greps when it actually needs to follow one."""
+
+    destination = out / "links.csv"
+    with destination.open("w", encoding="utf-8-sig", newline="") as handle:
+        writer = csv.DictWriter(handle, fieldnames=["n", "text", "url"])
+        writer.writeheader()
+        writer.writerows(entries)
+    return destination
+
+
 def _dedupe_images(markdown: str) -> str:
     """Drop a repeated image line: one figure printed twice is not two figures.
 
@@ -1903,6 +1971,10 @@ def convert(
         # publisher's CDN. Adopting them makes the Markdown directory self-contained.
         markdown = _adopt_figures(markdown, source, out)
         markdown = _dedupe_images(markdown)
+        markdown, links = _strip_links(markdown)
+        info["links"] = len(links)
+        if links:
+            _write_links(links, out)
         info["figures_fetched"] = _count_fetched(source)
         info["images_copied"] = copied
         info["images_missing"] = missing

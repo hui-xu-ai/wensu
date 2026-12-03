@@ -4,6 +4,21 @@ All notable changes to this project are documented here.
 Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 Versioning: [Semantic Versioning](https://semver.org/).
 
+## [0.17.5] - 2026-12-03
+
+### Changed — 正文不再背着一整条网址
+
+`page.md` 里的外部链接换成 `[^n]` 标记，映射写进同目录的 **`links.csv`**（列：`n,text,url`，
+UTF-8-BOM，Excel 可直接打开）。AI 需要看某条链接时按序号查，不必把 URL 读进上下文。
+
+- 链接文字本身就是 URL 时只留 `[^n]`（参考文献列表基本都是这种）；
+- 同一目标只编一个号；追踪参数（`utm_*`、`adroll_*`、`gclid` 等）与 `#fragment` 在写表前剥掉；
+- 图片指向本地 `assets/`，不受影响。
+
+实测（2026-12-03）：Springer −14.3%、MDPI −22.2%、ACS −4.1% 字符，折合约 1,750 / 4,050 / 1,060 token。
+
+`background-0.17.5.js`。
+
 ## [0.17.4] - 2026-12-02
 
 ### Fixed — 重读的两个边角
