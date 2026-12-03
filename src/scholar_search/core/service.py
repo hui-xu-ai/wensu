@@ -477,6 +477,28 @@ _PAGE_JUDGE_REV = 2
 # How long a person gets to clear a verification page, and how often the extension looks at the
 # tab title while waiting (ADR 0027). Both are action parameters, not verbs.
 _GATE_WAIT_MS = 10_000
+# Cloudflare's passive interstitial ("请稍候…" / "Just a moment…") usually clears itself within a
+# few seconds; giving up at ten reported `blocked` on a page that entered right after (measured
+# 2026-12-03). Only the passive markers get the longer wait — an interactive captcha needs a human
+# either way, and making them wait 25 s to be told so helps nobody.
+_GATE_WAIT_EXTENDED_MS = 25_000
+_PASSIVE_CHALLENGE_MARKERS = (
+    "请稍候",
+    "just a moment",
+    "checking your browser",
+    "verifying you are human",
+    "正在验证",
+    "安全验证",
+)
+
+
+def _is_passive_challenge(title: str) -> bool:
+    """A challenge that solves itself, as opposed to one waiting for a click."""
+
+    text = (title or "").casefold()
+    return any(marker.casefold() in text for marker in _PASSIVE_CHALLENGE_MARKERS)
+
+
 _GATE_POLL_MS = 2_000
 # How far a cache timestamp may sit in the future before it is treated as corrupt rather than as
 # a small clock difference between two machines (audit F13).
@@ -1303,7 +1325,9 @@ class ScholarService:
             "halt_titles": list(RISK_TITLE_MARKERS),
         }
 
-    def _await_gate_clear(self, publisher: Publisher, spec: ChannelSpec) -> dict[str, Any]:
+    def _await_gate_clear(
+        self, publisher: Publisher, spec: ChannelSpec, *, budget_ms: int = _GATE_WAIT_MS
+    ) -> dict[str, Any]:
         """Bring the working tab to the person and wait, bounded, for the gate to go away.
 
         The one thing this function asks of a human is a click. It runs a single action that
@@ -1323,10 +1347,10 @@ class ScholarService:
                             {
                                 "halt_titles": list(RISK_TITLE_MARKERS),
                                 "halt_url_markers": [],
-                                "timeout_ms": _GATE_WAIT_MS,
+                                "timeout_ms": budget_ms,
                                 "poll_ms": _GATE_POLL_MS,
                             },
-                            timeout_ms=_GATE_WAIT_MS + 5_000,
+                            timeout_ms=budget_ms + 5_000,
                         ),
                     ),
                 ),
@@ -1850,7 +1874,27 @@ class ScholarService:
                 # for ten seconds (ADR 0027). Cleared means the article is there; not cleared
                 # means this read stops, and a batch skips the publisher (plan 2026-11-26 §三).
                 self._page_cache_put(target, {"status": "blocked", "title": wall_title})
-                gate = self._await_gate_clear(publisher, spec)
+                # Cloudflare's passive interstitial clears itself in a few seconds: waiting 25 s
+                # once is honest, telling the reader to click after 10 s was not (2026-12-03).
+                # An interactive captcha keeps the short wait — a human is already the answer.
+                passive = _is_passive_challenge(f"{wall_title} {marker}")
+                gate = self._await_gate_clear(
+                    publisher,
+                    spec,
+                    budget_ms=_GATE_WAIT_EXTENDED_MS if passive else _GATE_WAIT_MS,
+                )
+                if not gate["cleared"]:
+                    # The last polled title decides: a title that no longer carries a gate marker
+                    # means the page entered between the last poll and this line (Cloudflare does
+                    # exactly that, just after a timeout). Continuing is the honest answer; the
+                    # capture below proves it either way.
+                    late = str(gate.get("title") or "")
+                    if late and not challenge_in_title(late):
+                        gate = {
+                            **gate,
+                            "cleared": True,
+                            "reason": "cleared_after_timeout",
+                        }
                 if not gate["cleared"]:
                     # Two different failures, two different names: "the wait ran and the person
                     # did not clear it" versus "the wait could not run at all".
@@ -1866,6 +1910,14 @@ class ScholarService:
                         "bytes": 0,
                         "title": gate["title"] or wall_title,
                         "action_required": "manual_verification",
+                        # A caller has to be able to *show* this: the read stopped waiting for a
+                        # person, and the next step belongs to them (2026-12-03: the answer had
+                        # `action_required` and nothing else highlighted it).
+                        "notice": (
+                            "这张页面被验证拦截了：请在 wensu 浏览器窗口里点一下通过验证，"
+                            "然后用同一个 DOI 再读一次（会复用这个标签页，不重复导航）。"
+                        ),
+                        "human_step_required": True,
                         "waited": waited,
                         "wait_reason": gate["reason"],
                         "quota_charged": _charged_units(outcomes),

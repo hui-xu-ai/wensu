@@ -81,6 +81,10 @@ class HardLimits:
     # longer: Clarivate will carry 1000 records in one file, and measured 2026-11-24 that file
     # needs well past 15 s to arrive. Nothing else is allowed to run that long (ADR 0024).
     max_action_ms: int = 15_000
+    # Waiting for a person to clear a verification page is the one action that may run longer:
+    # it issues no request (the extension only polls the tab title, ADR 0027), and a passive
+    # Cloudflare interstitial needs more than 15 s on a cold profile (measured 2026-12-03).
+    max_gate_wait_ms: int = 30_000
     max_download_ms: int = 60_000
     # Wall-clock ceiling for one plan, checked as the sum of every action's declared
     # timeout *before* the plan runs.

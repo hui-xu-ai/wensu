@@ -255,6 +255,8 @@ class PolicyEngine:
         ceiling = (
             HARD.max_download_ms
             if action.verb == "click" and action.params.get("expect_download")
+            else HARD.max_gate_wait_ms
+            if action.verb == "await_gate_clear"
             else HARD.max_action_ms
         )
         if action.timeout_ms < 0 or action.timeout_ms > ceiling:

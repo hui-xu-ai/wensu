@@ -4,6 +4,24 @@ All notable changes to this project are documented here.
 Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 Versioning: [Semantic Versioning](https://semver.org/).
 
+## [0.17.8] - 2026-12-03
+
+### Fixed — 被动验证页还没过就判成"墙"
+
+Cloudflare 的 `请稍候…` 是**自己会过去**的：实测 2026-12-03 等 10 秒报告 `blocked`，而页面紧接着
+就进了正文。三处改动：
+
+- 这类**被动**验证页（`请稍候` / `Just a moment` / `Checking your browser` / 人机验证）等待
+  **25 s**，交互式验证码仍是 10 s（那本来就要人点）；
+- 等超时后**再看一眼标题**：若门禁标记已消失（页面在最后一刻进去了），继续读，不报墙；
+- 真的停下时，答案里加 `notice` 与 `human_step_required: true`——不能只有 `action_required`
+  这个字段而没有一句能显示给人看的话。
+
+策略层相应放开一个口子：`await_gate_clear` 的动作上限 15 s → **30 s**（`max_gate_wait_ms`）。
+它只轮询标签页标题、不发请求，和"普通动作 15 s"的理由不冲突。
+
+`background-0.17.8.js`。
+
 ## [0.17.7] - 2026-12-03
 
 ### Fixed — 图还在下载时抓取，重读条件漏了这种情形
