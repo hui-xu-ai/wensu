@@ -1495,7 +1495,13 @@ class ScholarService:
             return False
         # A cache hit loses several figures at once; a single missing response is usually one
         # edge image (a cover, an abstract) and not worth another navigation.
-        return int(stats.get("no_response") or 0) >= 2
+        if int(stats.get("no_response") or 0) >= 2:
+            return True
+        # The other way figures go missing: the page was still downloading them when the capture
+        # ran (`pending`), so they never even entered the DOM set — measured 2026-12-03 on Springer
+        # (3 kept with 6 still pending, and `no_response` stayed 0).
+        walk = stats.get("walk") or {}
+        return bool(isinstance(walk, dict) and int(walk.get("pending") or 0) >= 3)
 
     def warm_up(self, targets: Sequence[str]) -> dict[str, Any]:
         """Open one article per publisher in a kept tab, for the person to click through.

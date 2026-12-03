@@ -4,6 +4,16 @@ All notable changes to this project are documented here.
 Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 Versioning: [Semantic Versioning](https://semver.org/).
 
+## [0.17.7] - 2026-12-03
+
+### Fixed — 图还在下载时抓取，重读条件漏了这种情形
+
+0.17.6 之后 Springer 出现 `saved: 3` 且 `pending: 6`：抓取时还有六张图没下完，它们连 DOM 的
+"已完成"集合都没进，于是 `no_response` 仍是 0，自动重读没被触发。现在重读条件加一条：
+`walk.pending >= 3` 也重读一次（仍是内核侧、照实计额度）。
+
+`background-0.17.7.js`。
+
 ## [0.17.6] - 2026-12-03
 
 ### Fixed — 重载扩展后立刻读取，抓图会静默失败
