@@ -477,11 +477,11 @@ _PAGE_JUDGE_REV = 2
 # How long a person gets to clear a verification page, and how often the extension looks at the
 # tab title while waiting (ADR 0027). Both are action parameters, not verbs.
 _GATE_WAIT_MS = 10_000
-# Cloudflare's passive interstitial ("请稍候…" / "Just a moment…") usually clears itself within a
-# few seconds; giving up at ten reported `blocked` on a page that entered right after (measured
-# 2026-12-03). Only the passive markers get the longer wait — an interactive captcha needs a human
-# either way, and making them wait 25 s to be told so helps nobody.
-_GATE_WAIT_EXTENDED_MS = 25_000
+# A passive interstitial that is still solving itself deserves more than ten seconds, but not
+# twenty-five: once the click-through page has loaded, its "请稍候…" title is already gone, and the
+# poll (2 s) returns the moment that happens. The extra wait is only the ceiling for "nothing
+# happened yet" (measured 2026-12-03: 25 s felt far too long to a reader who had already clicked).
+_GATE_WAIT_EXTENDED_MS = 12_000
 _PASSIVE_CHALLENGE_MARKERS = (
     "请稍候",
     "just a moment",
@@ -1923,9 +1923,9 @@ class ScholarService:
                         "quota_charged": _charged_units(outcomes),
                         "quota_reason": "challenge",
                         "next": (
-                            "the verification page did not clear in ten seconds: solve it in the "
-                            "browser, then ask again (or call `snapshot` yourself once you have), "
-                            "or skip this publisher for now."
+                            "the verification page has not cleared yet (the read waited for it): "
+                            "solve it in the wensu browser window, then call page_read again with "
+                            "the same doi — it resumes this tab without navigating."
                             if waited
                             else (
                                 "the wait for the verification page could not run "
@@ -2182,6 +2182,14 @@ class ScholarService:
                 # `seen` vs `dom` vs `kept` is what separates "the page has fewer figures than it
                 # declared" from "we could not read them": the numbers disagree for a reason.
                 saved["figures"]["stats"] = saved.get("figures_stats") or {}
+                if str(saved["figures"].get("reason") or "") == "debugger_not_attached":
+                    # The gate wait drops the debugger on purpose (a challenge page must not have
+                    # one attached). The figures then need one more navigation, and the answer says
+                    # so instead of leaving an empty directory unexplained.
+                    saved["figures"]["next"] = (
+                        "the verification page was waited for with no debugger attached; read the "
+                        "same doi once more (one navigation) to fetch its figures"
+                    )
 
             result = {
                 **probe,

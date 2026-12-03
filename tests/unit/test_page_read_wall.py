@@ -53,7 +53,9 @@ def test_page_read_stops_at_the_wall_and_captures_nothing(tmp_path: Path) -> Non
     assert "reset" not in (result.get("advice") or ""), result
     assert result["mhtml_path"] is None, result
     assert result["quota_charged"] == 1, result
-    assert "snapshot" in result["next"]
+    # The next step must be the one that costs nothing: ask again with the same doi, which
+    # resumes the tab instead of navigating it.
+    assert "page_read" in result["next"] and "resume" in result["next"].lower()
     assert not list(tmp_path.rglob("page.mhtml")), "a wall must not be saved as a page"
 
 

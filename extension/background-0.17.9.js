@@ -1406,6 +1406,16 @@ async function onHostMessage(message, channel) {
     }
 
     if (action === "await_gate_clear") {
+      // A verification page must not have a debugger attached to it: the reader sees the
+      // "being debugged" bar exactly while they are being asked to prove they are human, and a
+      // challenge that watches for automation has one more thing to notice. The figure session
+      // is dropped here; the read that follows a cleared gate re-attaches on the article.
+      if (Number.isInteger(params.tab_id) === false) {
+        const target = await workTab(domains, null).catch(() => null);
+        if (target && target.id) await detachFigures(target.id);
+      } else {
+        await detachFigures(Number(params.tab_id));
+      }
       // Waiting for the person to clear a verification page (ADR 0027). It issues no request:
       // the loop reads the tab's title, which the browser already knows. `wait_for` cannot do
       // this — the content script is only injected into the channels' domains, so on a publisher

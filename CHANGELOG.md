@@ -4,6 +4,20 @@ All notable changes to this project are documented here.
 Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 Versioning: [Semantic Versioning](https://semver.org/).
 
+## [0.17.9] - 2026-12-03
+
+### Changed — 验证页上不挂调试器，等待也不再拖 25 秒
+
+读者反馈两件事，都改：
+
+* **验证页上不允许有 CDP**：`await_gate_clear` 一开始就 `detach`——"正在调试此浏览器"的提示不该
+  出现在要人证明自己是人的页面上，一个会观察自动化的挑战也少一样可看的东西。通过验证后要图，
+  需再读一次（会重新导航一次），答案里用 `figures.next` 说明；
+* **等待上限 25 s → 12 s**：点击页一加载完，`请稍候…` 标题就消失了，而轮询是 2 s 一次，正常几秒
+  内就返回；12 s 只是"还没动静"的上限。
+
+`background-0.17.9.js`。
+
 ## [0.17.8] - 2026-12-03
 
 ### Fixed — 被动验证页还没过就判成"墙"
