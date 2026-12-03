@@ -4,6 +4,17 @@ All notable changes to this project are documented here.
 Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 Versioning: [Semantic Versioning](https://semver.org/).
 
+## [0.17.6] - 2026-12-03
+
+### Fixed — 重载扩展后立刻读取，抓图会静默失败
+
+attach 在导航前发生，而重载扩展后标签页正停在 `edge://extensions`，Chrome 拒绝在浏览器内部页面
+attach，于是 `figures.reason` 变成 `Cannot access chrome:// and edge:// URLs`、一张图都没有
+（实测 2026-12-03，正是"重载完马上读"这个最常见动作）。现在 attach 失败时先把该标签页切到
+`about:blank` 再 attach：空白页可以挂调试器，且不产生任何请求。
+
+`background-0.17.6.js`。
+
 ## [0.17.5] - 2026-12-03
 
 ### Changed — 正文不再背着一整条网址

@@ -1538,9 +1538,19 @@ async function onHostMessage(message, channel) {
             try {
               await attachFigures(tab.id);
             } catch (error) {
-              // No debugger permission, or another debugger owns the tab: the read goes on
-              // without figures, and the answer says so rather than pretending there were none.
-              lastFigureError = String((error && error.message) || error).slice(0, 120);
+              // Chrome refuses to attach while the tab shows a browser-internal page, and after
+              // reloading the extension the reader's tab *is* `edge://extensions`. A blank page
+              // is attachable and costs no request; the navigation that follows is the read's own.
+              const text = String((error && error.message) || error);
+              try {
+                await chrome.tabs.update(tab.id, { url: "about:blank" });
+                await new Promise((resolve) => setTimeout(resolve, 300));
+                await attachFigures(tab.id);
+              } catch (retryError) {
+                lastFigureError = `${text} / ${String(
+                  (retryError && retryError.message) || retryError,
+                )}`.slice(0, 120);
+              }
             }
           }
           await chrome.tabs.update(tab.id, { url: params.url });
