@@ -51,6 +51,9 @@ peer 与运行时比较，**任何一条不满足，整行就被拒**——表�
 bundle 显示 `enabled: true` 但带 `error.code: incompatible-version`、`rows: []`，
 `mcp__wensu__*` 一个都不出现。0.12.57 起改为 rc.3。
 
+**第三次实测**（2026-12-03，DSH 0.2.2-rc.5）：0.17.10 钉的是 rc.3，同一条 bundle 再次带
+`error.code: incompatible-version`、`rows: []`。0.17.11 起改为 rc.5。
+
 **DSH 每次升版，本 bundle 都要跟一个同版本的发行**——这不是疏忽，是精确 peer 的必然结果。
 不确定该装哪一版时，在仓库里跑 `python scripts/check-bundle-compat.py`，它会读出本机 DSH
 版本并告诉你可用的 bundle 版本。
@@ -70,7 +73,7 @@ wensu status       # bridge_ready: true 才表示整条链路通了
 
 在 DSH 的插件管理入口（桌面端 Plugins 页面，或在 Creator 会话里让 agent 调用
 `plugin_manager`）安装这个目录。安装时 DSH 会解析并安装本 bundle 声明的
-`@deepseek-ai/dsh-mcp-client`（0.12.57 = `0.2.2-rc.3`，与 DSH 版本必须一致），不需要手工
+`@deepseek-ai/dsh-mcp-client`（0.17.11 = `0.2.2-rc.5`，与 DSH 版本必须一致），不需要手工
 复制 `node_modules`，也不要手工编辑 profile 的 `cordis.patch.yml`。
 
 安装完成后**完全重启 DSH**，新会话中应出现八个工具：

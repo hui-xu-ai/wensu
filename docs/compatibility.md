@@ -55,7 +55,7 @@ bundle 与 `wensu` 同号，装的时候看到数字不一致就是装错了。
 
 **bundle 与 DSH 之间不是区间，是一一对应。** `@deepseek-ai/dsh-mcp-client` 对十个核心包
 声明的 peer 是精确版本，因此 `dsh-wensu` 的依赖与 `engines.dsh` 都钉死在同一个 DSH 版本上
-（0.12.57 → `0.2.2-rc.3`，0.12.56 → `0.2.2-rc.2`）。装错配对的后果是
+（0.17.11 → `0.2.2-rc.5`，0.12.57 → `0.2.2-rc.3`，0.12.56 → `0.2.2-rc.2`）。装错配对的后果是
 `plugin_manager` 里的 bundle 带 `error.code: incompatible-version`、`rows: []`、
 `mcp__wensu__*` 一个都不出现，而 `wensu` 命令本身完全正常。占错版本时用
 `python scripts/check-bundle-compat.py` 判断该装哪一版。

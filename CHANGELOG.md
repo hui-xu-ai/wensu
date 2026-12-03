@@ -4,6 +4,24 @@ All notable changes to this project are documented here.
 Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 Versioning: [Semantic Versioning](https://semver.org/).
 
+## [0.17.11] - 2026-12-03
+
+### Fixed — DSH 升到 0.2.2-rc.5 后 bundle 被版本闸门拒在激活前
+
+用户更新 DSH 桌面端到 `0.2.2-rc.5`，0.17.10 的 bundle 仍钉着 `0.2.2-rc.3`：`plugin_manager`
+里这条 bundle 显示 `enabled: true` 但带 `error.code: incompatible-version`、`rows: []`，
+`mcp__wensu__*` 一个都不出现，而 `wensu doctor` 依旧 `verdict: ok`——README 里记过的同一件事，
+第三次发生。
+
+`@deepseek-ai/dsh-mcp-client` 与 `engines.dsh` 一起改为 `0.2.2-rc.5`（精确对应，照 ADR 0017）。
+已核对 rc.5 的 mcp-client 配置 schema 未变（`transport` / `serverName` / `command` / `args` /
+`env` / `toolCallTimeoutMs` / `failOnStartupError` 都在），因此 `cordis.patch.yml` 未改动。
+
+顺带：profile 里其它 MCP 行（例如 pdfdownloader）解析到的是本 bundle 依赖连带提升的
+`dsh-mcp-client@0.2.2-rc.3` 副本，重钉后这份提升副本一并变成 rc.5。
+
+`background-0.17.11.js`。
+
 ## [0.17.10] - 2026-12-03
 
 ### Changed — 开启 CDP 时，图片只有 CDP 一个来源
