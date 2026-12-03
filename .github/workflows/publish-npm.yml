@@ -22,6 +22,9 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: "24"
+          # Without this, setup-node writes no .npmrc, so `NODE_AUTH_TOKEN` is ignored
+          # and `npm publish` fails with ENEEDAUTH even when the secret is present.
+          registry-url: "https://registry.npmjs.org"
 
       - name: Show package
         run: npm pkg get name version
