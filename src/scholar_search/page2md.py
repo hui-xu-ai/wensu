@@ -1251,6 +1251,12 @@ def _count_fetched(source: Path) -> int:
     return len(_fetched_figures(source))
 
 
+def _count_remote(markdown: str) -> int:
+    """How many images still point at the network (i.e. the CDP capture did not have them)."""
+
+    return len(re.findall(r"!\[[^\]]*\]\(https?://", markdown))
+
+
 def _stem_of(target: str) -> str:
     """The file-name stem a URL and its stored copy share (`…/fig-3` for both)."""
 
@@ -1965,11 +1971,17 @@ def convert(
 
     markdown = ""
     if body:
-        markdown, copied, missing = _localise_images(body, source, out, _mhtml_parts(source))
-        # Figures the browser captured through the debugger (ADR 0026) sit beside the page with a
-        # URL → file map, because the MHTML never carried them: its `<img src>` still points at the
-        # publisher's CDN. Adopting them makes the Markdown directory self-contained.
-        markdown = _adopt_figures(markdown, source, out)
+        # One source for images, never two: when the read captured figures through CDP, those are
+        # the images (the MHTML parts are the same bytes the browser already downloaded, and mixing
+        # them made "where did this picture come from" unanswerable — measured 2026-12-03). Without
+        # a CDP index the page is converted on its own, exactly as before.
+        if _fetched_figures(source):
+            markdown = _adopt_figures(body, source, out)
+            copied, missing = 0, _count_remote(markdown)
+            info["images_source"] = "cdp"
+        else:
+            markdown, copied, missing = _localise_images(body, source, out, _mhtml_parts(source))
+            info["images_source"] = "mhtml"
         markdown = _dedupe_images(markdown)
         markdown, links = _strip_links(markdown)
         info["links"] = len(links)

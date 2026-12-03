@@ -4,6 +4,20 @@ All notable changes to this project are documented here.
 Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 Versioning: [Semantic Versioning](https://semver.org/).
 
+## [0.17.10] - 2026-12-03
+
+### Changed — 开启 CDP 时，图片只有 CDP 一个来源
+
+之前是"MHTML 补图 + CDP 择机覆盖"：Elsevier 那篇 CDP 只抓到 `gr1/gr2`，而 md 里 5 张全是 MHTML 的
+part，来源说不清。现在一旦同目录有 CDP 的 `assets/index.json`，`page2md` **完全不用 MHTML 的图**、
+也不把它落盘，`meta.json` 写 `images_source: "cdp"`；没有 CDP 索引时（纯手动 `page2md`）保持原行为，
+写 `"mhtml"`。CDP 没抓到的图就保持外链，如实呈现。
+
+同时补一个采集窗口：DOM 里有图、却还没收到响应时（实测 Joule 的 `gr3.jpg`，网络面板 200 却漏抓），
+等 0.8 s 重新采集并重读 DOM。
+
+`background-0.17.10.js`。
+
 ## [0.17.9] - 2026-12-03
 
 ### Changed — 验证页上不挂调试器，等待也不再拖 25 秒

@@ -554,7 +554,21 @@ async function selectFigures(tabId) {
   // measuring 2026-12-02: a container whose class mentions "fig" is not enough (a journal cover
   // and a table-of-contents thumbnail both live in one), the caption has to say which figure it
   // is, and a size variant is the same figure rather than a second one.
-  const [metadata, captured] = await Promise.all([figureMetadata(tabId), collectFigures(tabId)]);
+  let metadata = await figureMetadata(tabId);
+  let captured = await collectFigures(tabId);
+  // A figure whose response lands a moment after the collection would read as missing — measured
+  // 2026-12-03 on Joule: `gr3.jpg` was 200 in the network panel and absent from the capture. One
+  // short extra window, then re-read the DOM (an image that arrived is `complete` now).
+  const pendingFigures = metadata.filter(
+    (item) =>
+      /fig|gr\d/i.test(String(item.url || "")) &&
+      !captured.some((entry) => figurePath(entry.url) === figurePath(item.url)),
+  );
+  if (pendingFigures.length) {
+    await new Promise((resolve) => setTimeout(resolve, 800));
+    captured = await collectFigures(tabId);
+    metadata = await figureMetadata(tabId);
+  }
   const byUrl = new Map();
   const byPath = new Map();
   for (const item of captured) {
