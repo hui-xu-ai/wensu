@@ -199,9 +199,12 @@ def render_library(
             if has_md
             else '<span class="sub">无 md</span>'
         )
+        # Opening folders and MHTML through the OS never worked from the service process
+        # (no desktop session), so those buttons are gone; the snapshot works because the
+        # server unpacks the capture and serves it as a normal page.
         mhtml = (
-            f'<form class="inline" method="post" action="/do/open-mhtml">'
-            f'<input type="hidden" name="slug" value="{slug}"><button>mhtml</button></form>'
+            f'<a class="inline" href="/doc/{quote(slug, safe="")}/snapshot" target="_blank">'
+            f'<button type="button">快照</button></a>'
             if record.get("hasMhtml")
             else ""
         )
@@ -212,10 +215,7 @@ def render_library(
             f'<td class="num">{human_bytes(int(record.get("bytes") or 0))}</td>'
             f'<td class="num">{record.get("figures")}</td>'
             f"<td>{escape(str(record.get('capturedAt') or '')[:16].replace('T', ' '))}</td>"
-            f"<td>{read} {mhtml} "
-            f'<form class="inline" method="post" action="/do/reveal">'
-            f'<input type="hidden" name="path" value="{escape(str(record.get("path") or ""))}">'
-            f"<button>文件夹</button></form></td></tr>"
+            f"<td>{read} {mhtml}</td></tr>"
         )
     head = [
         "<h2>本地库</h2>",
