@@ -927,7 +927,10 @@ _GENERIC_ALT = re.compile(
     r"^(?:fig(?:ure)?\.?\s*\d*|image|img|photo|picture|graphic|chart|table\s*\d*)?$",
     re.IGNORECASE,
 )
-_CAPTION_CHROME = re.compile(r"open in figure viewer|powerpoint|download", re.IGNORECASE)
+_CAPTION_CHROME = re.compile(
+    r"open in figure viewer|powerpoint|download|details are in the caption following the image",
+    re.IGNORECASE,
+)
 _IMAGE_LINE = re.compile(r"^!\[(?P<alt>[^\]]*)\]\((?P<url>[^)\s]+)")
 _IMAGE_TARGET = re.compile(r"!\[[^\]]*\]\(([^)\s]+)")
 
