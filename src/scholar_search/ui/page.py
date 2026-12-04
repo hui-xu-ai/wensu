@@ -231,6 +231,7 @@ function renderLibrary() {
     <td>
       <button class="act" data-md="${esc(r.slug)}" ${r.hasMd ? '' : 'disabled'}>打开 md</button>
       <button class="act" data-doi="${esc(r.doi || r.slug)}">复制 DOI</button>
+      <button class="act" data-pathcopy="${esc(r.path)}">复制路径</button>
       <button class="act" data-open="${esc(r.path)}">文件夹</button>
     </td>
   </tr>`).join('');
@@ -263,6 +264,12 @@ document.addEventListener('click', async (event) => {
   const doi = event.target.closest('[data-doi]');
   if (doi) {
     try { await navigator.clipboard.writeText(doi.dataset.doi); doi.textContent = '已复制'; }
+    catch (error) { alert(`复制失败：${error.message}`); }
+    return;
+  }
+  const copy = event.target.closest('[data-pathcopy]');
+  if (copy) {
+    try { await navigator.clipboard.writeText(copy.dataset.pathcopy); copy.textContent = '已复制'; }
     catch (error) { alert(`复制失败：${error.message}`); }
     return;
   }
@@ -408,7 +415,9 @@ document.getElementById('clean-run').addEventListener('click', async () => {
 
 function renderCleanPick() {
   document.getElementById('clean-pick').innerHTML = cached.length
-    ? `<table><thead><tr><th>选</th><th>DOI / 文件夹</th><th>标题</th><th class="num">占用</th></tr></thead><tbody>
+    ? `<table><thead><tr>
+        <th><input type="checkbox" id="clean-all" aria-label="全选"></th>
+        <th>DOI / 文件夹</th><th>标题</th><th class="num">占用</th></tr></thead><tbody>
         ${cached.map((row) => `<tr>
           <td><input type="checkbox" data-pick="${esc(row.slug)}" aria-label="选择 ${esc(row.slug)}"></td>
           <td><code>${esc(row.doi || row.slug)}</code></td>
@@ -417,6 +426,12 @@ function renderCleanPick() {
         </tr>`).join('')}</tbody></table>`
     : '<p class="empty">本地库是空的。</p>';
 }
+
+document.addEventListener('change', (event) => {
+  if (event.target.id === 'clean-all') {
+    for (const box of document.querySelectorAll('[data-pick]')) box.checked = event.target.checked;
+  }
+});
 </script>
 </body>
 </html>
