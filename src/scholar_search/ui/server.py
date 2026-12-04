@@ -222,9 +222,15 @@ def open_path(target: Path, home: Path | None = None) -> None:
         raise FileNotFoundError(str(resolved))
     if sys.platform == "win32":
         startfile = getattr(os, "startfile", None)
-        if startfile is None:
-            raise RuntimeError("os.startfile is unavailable on this platform")
-        startfile(str(resolved))
+        try:
+            if startfile is None:
+                raise OSError("os.startfile is unavailable")
+            startfile(str(resolved))
+        except OSError:
+            # Measured 2026-12-04: under a restricted token ShellExecute refuses a
+            # *directory* with WinError 5 while Explorer itself starts fine. Fall back to
+            # spawning Explorer so the button keeps working in restricted environments.
+            subprocess.Popen(["explorer", str(resolved)])
     elif sys.platform == "darwin":
         subprocess.Popen(["open", str(resolved)])
     else:
