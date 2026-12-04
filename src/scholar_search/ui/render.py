@@ -147,8 +147,42 @@ def render_overview(status: Mapping[str, Any], tab: str = "overview") -> str:
         ),
         "</div>",
         f'<p class="hint">文献目录：{escape(str(library.get("root") or ""))}</p>',
+        _readonly_help(status),
     ]
     return _shell("概览", f"CLI {status.get('cli')}", tab, "".join(body))
+
+
+def _readonly_help(status: Mapping[str, Any]) -> str:
+    """The one-click path back to a full-privilege instance.
+
+    A restricted process cannot promote itself — anything it launches inherits the same
+    token. So the page offers the only two steps that actually work: release the port, then
+    double-click the launcher (which runs in the user's own session).
+    """
+
+    if status.get("writable"):
+        return ""
+    launcher = status.get("launcher") or {}
+    shortcut = str(launcher.get("shortcut") or "")
+    command = str(launcher.get("command") or "")
+    where = (
+        f"双击桌面上的「文溯设置页」快捷方式（{escape(shortcut)}）"
+        if shortcut
+        else "在你自己的 PowerShell 窗口里运行下面的命令"
+    )
+    return f"""<div class="notice bad" style="margin-top:16px">
+<strong>这个实例没有写权限</strong>：它是由别的程序在后台启动的，删除与保存都会失败。
+卖个关子没用——受限进程无法给自己提权，所以只有两步：
+<ol style="margin:8px 0 0 18px">
+  <li>点下面的按钮：本实例退出、端口释放；</li>
+  <li>{where}。</li>
+</ol>
+</div>
+<div class="toolbar">
+<form method="post" action="/do/step-aside" style="display:inline">
+<button class="primary">1. 释放端口并退出本实例</button></form>
+</div>
+<p class="hint">命令（记不住就用快捷方式）：<br><code>{escape(command)}</code></p>"""
 
 
 def _pager(page: int, pages: int, total: int, base_query: str, size: int) -> str:

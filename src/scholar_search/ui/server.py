@@ -97,6 +97,51 @@ def _asset_type(suffix: str) -> str:
     return _ASSET_TYPES.get(suffix.lower(), "application/octet-stream")
 
 
+def _stop_soon() -> None:
+    """Exit this process shortly after a response, so the port is free for the new one."""
+
+    os._exit(0)
+
+
+def _desktop_folders() -> list[Path]:
+    """Every place Windows may keep the Desktop: it is often redirected off C:."""
+
+    folders: list[Path] = []
+    try:
+        import ctypes
+
+        buffer = ctypes.c_wchar_p()
+        # FOLDERID_Desktop = {B4BFCC3A-DB2C-424C-B029-7FE99A87C641}
+        guid = ctypes.create_string_buffer(
+            b"\x3a\xcc\xbf\xb4\x2c\xdb\x4c\x42\xb0\x29\x7f\xe9\x9a\x87\xc6\x41", 16
+        )
+        if ctypes.windll.shell32.SHGetKnownFolderPath(guid, 0, None, ctypes.byref(buffer)) == 0:
+            folders.append(Path(buffer.value))
+            ctypes.windll.ole32.CoTaskMemFree(buffer)
+    except (AttributeError, OSError, ValueError):
+        pass
+    for guess in (Path.home() / "Desktop", Path.home() / "OneDrive" / "Desktop"):
+        if guess not in folders:
+            folders.append(guess)
+    return folders
+
+
+def launcher_hint() -> dict[str, str]:
+    """What the user has to run to get a full-privilege instance.
+
+    A process started by someone else cannot promote itself: no child it spawns keeps the
+    desktop session's rights. So the page says the one thing that works — double-click the
+    launcher — and shows the command as a fallback.
+    """
+
+    command = f'"{sys.executable}" -m scholar_search.cli ui'
+    for folder in _desktop_folders():
+        candidate = folder / "文溯设置页.lnk"
+        if candidate.is_file():
+            return {"command": command, "shortcut": str(candidate)}
+    return {"command": command, "shortcut": ""}
+
+
 def _pages_dir(home: Path | None = None) -> Path:
     return (home or app_home()) / "pages"
 
@@ -244,6 +289,7 @@ def status_payload(home: Path | None = None) -> dict[str, Any]:
         # The page says out loud whether this process can delete: a cleanup that cannot
         # write is a permission fact, not a click that failed.
         "writable": writable_home(base),
+        "launcher": launcher_hint(),
     }
 
 
@@ -678,6 +724,19 @@ def _handler_class(home: Path | None, port_holder: dict[str, int]) -> type[BaseH
                     self._see_other(f"{back}&failed={quote(str(error))}")
                     return True
                 self._see_other(f"{back}&opened={quote(str(target))}")
+                return True
+            if path == "/do/step-aside":
+                # Freed the port first, then stop: the launcher the user double-clicks has
+                # to be able to bind 127.0.0.1:<port>.
+                self._html(
+                    render.render_notice(
+                        "本实例已退出",
+                        "端口已释放。现在双击桌面上的「文溯设置页」启动的实例会带完整权限，"
+                        "概览里的「写权限」应显示「可删除」。",
+                        "本页面之后不会再响应；关闭它即可。",
+                    )
+                )
+                threading.Timer(0.6, _stop_soon).start()
                 return True
             if path == "/do/tools":
                 chosen = body.get("tools")
