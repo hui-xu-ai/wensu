@@ -184,13 +184,10 @@ footer { color: var(--muted); font-size: 12px; padding: 12px 24px; border-top: 1
 <footer>只监听 127.0.0.1；关闭本页不影响命令行与 MCP。</footer>
 
 <script>
-const token = sessionStorage.getItem('wensu-token') || new URLSearchParams(location.search).get('t') || '';
-if (token) sessionStorage.setItem('wensu-token', token);
-
 async function api(path, options = {}) {
   const response = await fetch(path, {
     ...options,
-    headers: { 'X-Wensu-Token': token, 'content-type': 'application/json', ...(options.headers || {}) },
+    headers: { 'content-type': 'application/json', ...(options.headers || {}) },
   });
   if (!response.ok) throw new Error(`${response.status} ${await response.text()}`);
   return response.json();

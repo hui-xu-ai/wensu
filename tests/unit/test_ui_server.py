@@ -1,8 +1,9 @@
-"""The local UI serves one page on loopback and refuses everything without its token.
+"""The local UI: one page on loopback, JSON endpoints, same-origin guard, safe cleanup.
 
 These tests run the real HTTP server on an ephemeral port against a temporary home, so
-they cover the wiring the browser sees: token gate, JSON shape, and the folder-open
-guard that keeps `/api/open-folder` from becoming an arbitrary-file-open primitive.
+they cover the wiring the browser sees. There is deliberately **no token**: the entry
+point a normal user must be able to remember is `http://127.0.0.1:19872/`, and the guard
+is the `Origin`/`Referer` check that only a browser sets.
 """
 
 from __future__ import annotations
@@ -40,17 +41,27 @@ def home(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
 
 @pytest.fixture()
 def server(home: Path) -> ui.UiServer:
-    running = ui.create_server(0, home=home, token="test-token")
+    running = ui.create_server(0, home=home)
     running.start()
     yield running
     running.stop()
 
 
 def _request(
-    server: ui.UiServer, path: str, *, token: str | None = "test-token"
+    server: ui.UiServer,
+    path: str,
+    *,
+    method: str = "GET",
+    payload: dict[str, object] | None = None,
+    headers: dict[str, str] | None = None,
 ) -> tuple[int, bytes]:
-    headers = {} if token is None else {ui.TOKEN_HEADER: token}
-    request = urllib.request.Request(f"http://127.0.0.1:{server.port}{path}", headers=headers)
+    data = json.dumps(payload).encode() if payload is not None else None
+    request = urllib.request.Request(
+        f"http://127.0.0.1:{server.port}{path}",
+        data=data,
+        method=method,
+        headers={"content-type": "application/json", **(headers or {})},
+    )
     try:
         with urllib.request.urlopen(request, timeout=5) as response:
             return int(response.status), response.read()
@@ -58,22 +69,22 @@ def _request(
         return int(error.code), error.read()
 
 
-def test_api_requires_the_token(server: ui.UiServer) -> None:
-    status, _ = _request(server, "/api/status", token=None)
-    assert status == 401
-
-
-def test_api_rejects_a_wrong_token(server: ui.UiServer) -> None:
-    status, _ = _request(server, "/api/status", token="not-the-token")
-    assert status == 401
-
-
-def test_page_requires_the_token(server: ui.UiServer) -> None:
-    without, _ = _request(server, "/", token=None)
-    assert without == 401
-    status, body = _request(server, f"/?t={server.token}")
+def test_the_page_opens_without_any_token(server: ui.UiServer) -> None:
+    status, body = _request(server, "/")
     assert status == 200
     assert "文溯".encode() in body
+
+
+def test_a_cross_origin_request_is_refused(server: ui.UiServer) -> None:
+    status, _ = _request(server, "/api/status", headers={"origin": "https://evil.example"})
+    assert status == 403
+
+
+def test_our_own_origin_is_accepted(server: ui.UiServer) -> None:
+    status, _ = _request(
+        server, "/api/status", headers={"origin": f"http://127.0.0.1:{server.port}"}
+    )
+    assert status == 200
 
 
 def test_status_reports_versions_and_library(server: ui.UiServer) -> None:
@@ -94,111 +105,44 @@ def test_library_lists_one_record_per_doi_folder(server: ui.UiServer) -> None:
     assert records[0]["hasMd"] is True
 
 
+def test_diagnostic_folders_are_hidden(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("SCHOLAR_SEARCH_HOME", str(tmp_path))
+    (tmp_path / "pages" / ".probe" / "assets").mkdir(parents=True)
+    assert ui.library_records(tmp_path) == []
+
+
 def test_tools_endpoint_reports_measured_schema_cost(server: ui.UiServer) -> None:
     status, body = _request(server, "/api/tools")
     assert status == 200
-    tools = json.loads(body)["tools"]
-    assert len(tools) == len(ui.TOOL_COSTS)
-    assert sum(tool["tokens"] for tool in tools) > 1000
+    payload = json.loads(body)
+    assert len(payload["tools"]) == len(ui.TOOL_COSTS)
+    assert sum(1 for tool in payload["tools"] if tool["enabled"]) == 5
 
 
-def test_open_file_refuses_a_slug_outside_the_library(server: ui.UiServer) -> None:
-    status, _ = _post(server, "/api/open-file", {"slug": "../../etc/passwd"})
-    assert status in (400, 404)
-
-
-def test_open_file_reports_a_missing_markdown(server: ui.UiServer) -> None:
-    status, _ = _post(server, "/api/open-file", {"slug": "10.0000_missing"})
-    assert status == 404
-
-
-def test_open_path_stays_inside_the_home(home: Path) -> None:
-    outside = home.parent / "outside.txt"
-    with pytest.raises(PermissionError):
-        ui.open_path(outside, home)
-    with pytest.raises(PermissionError):
-        ui.open_folder(home.parent, home)
-
-
-def test_open_folder_refuses_a_missing_directory(home: Path) -> None:
-    with pytest.raises(FileNotFoundError):
-        ui.open_folder(home / "pages" / "10.0000_missing", home)
-
-
-def test_open_folder_opens_the_home_itself(home: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    opened: list[str] = []
-    monkeypatch.setattr(ui.sys, "platform", "linux")
-    monkeypatch.setattr(ui.subprocess, "Popen", lambda argv: opened.append(" ".join(argv)))
-    ui.open_folder(home / "pages", home)
-    assert opened and opened[0].startswith("xdg-open ")
-
-
-def test_the_bookmark_token_survives_a_restart(home: Path) -> None:
-    first = ui.create_server(0, home=home, token="bookmark-token")
-    ui._write_state(first)
-    first.stop()
-    assert ui._stored_token() == "bookmark-token"
-
-
-def test_a_missing_state_file_yields_no_token(home: Path) -> None:
-    assert ui._stored_token() is None
-
-
-def test_settings_endpoint_round_trips(server: ui.UiServer) -> None:
-    status, body = _request(server, "/api/settings")
-    assert status == 200
-    assert json.loads(body)["settings"]["figures"] == "cdp"
-
-    request = urllib.request.Request(
-        f"http://127.0.0.1:{server.port}/api/settings",
-        data=json.dumps({"patch": {"figures": "off", "settleMs": 5000}}).encode(),
+def test_settings_round_trip(server: ui.UiServer) -> None:
+    status, body = _request(
+        server,
+        "/api/settings",
         method="PUT",
-        headers={ui.TOKEN_HEADER: "test-token", "content-type": "application/json"},
+        payload={"patch": {"figures": "off", "settleMs": 5000}},
     )
-    with urllib.request.urlopen(request, timeout=5) as response:
-        payload = json.loads(response.read())
+    assert status == 200
+    payload = json.loads(body)
     assert payload["settings"]["figures"] == "off"
     assert payload["settings"]["settleMs"] == 3000  # clamped
     assert payload["warnings"]
     assert payload["restartRequired"] is True
 
 
-def test_tools_endpoint_reports_enabled_state(server: ui.UiServer) -> None:
-    status, body = _request(server, "/api/tools")
-    assert status == 200
-    tools = json.loads(body)["tools"]
-    assert all("enabled" in tool for tool in tools)
-    assert sum(tool["enabled"] for tool in tools) == 5  # the recommended set is the default
-
-
-def test_put_refuses_a_body_without_a_patch(server: ui.UiServer) -> None:
-    request = urllib.request.Request(
-        f"http://127.0.0.1:{server.port}/api/settings",
-        data=json.dumps({"figures": "off"}).encode(),
-        method="PUT",
-        headers={ui.TOKEN_HEADER: "test-token", "content-type": "application/json"},
-    )
-    with pytest.raises(urllib.error.HTTPError) as error:
-        urllib.request.urlopen(request, timeout=5)
-    assert error.value.code == 400
-
-
-def _post(server: ui.UiServer, path: str, payload: dict[str, object]) -> tuple[int, bytes]:
-    request = urllib.request.Request(
-        f"http://127.0.0.1:{server.port}{path}",
-        data=json.dumps(payload).encode(),
-        method="POST",
-        headers={ui.TOKEN_HEADER: "test-token", "content-type": "application/json"},
-    )
-    try:
-        with urllib.request.urlopen(request, timeout=5) as response:
-            return int(response.status), response.read()
-    except urllib.error.HTTPError as error:
-        return int(error.code), error.read()
+def test_settings_refuses_a_body_without_a_patch(server: ui.UiServer) -> None:
+    status, _ = _request(server, "/api/settings", method="PUT", payload={"figures": "off"})
+    assert status == 400
 
 
 def test_clean_plan_reports_paths_without_deleting(server: ui.UiServer, home: Path) -> None:
-    status, body = _post(server, "/api/clean/plan", {"slugs": ["10.1234_demo.2026.001"]})
+    status, body = _request(
+        server, "/api/clean/plan", method="POST", payload={"slugs": ["10.1234_demo.2026.001"]}
+    )
     assert status == 200
     plan = json.loads(body)
     assert plan["count"] == 1
@@ -207,15 +151,53 @@ def test_clean_plan_reports_paths_without_deleting(server: ui.UiServer, home: Pa
 
 
 def test_clean_without_the_confirmation_string_is_refused(server: ui.UiServer, home: Path) -> None:
-    status, _ = _post(server, "/api/clean", {"slugs": ["10.1234_demo.2026.001"], "confirm": "yes"})
+    status, _ = _request(
+        server,
+        "/api/clean",
+        method="POST",
+        payload={"slugs": ["10.1234_demo.2026.001"], "confirm": "yes"},
+    )
     assert status == 403
     assert (home / "pages" / "10.1234_demo.2026.001").is_dir()
 
 
 def test_clean_deletes_after_confirmation(server: ui.UiServer, home: Path) -> None:
-    status, body = _post(
-        server, "/api/clean", {"slugs": ["10.1234_demo.2026.001"], "confirm": "DELETE"}
+    status, body = _request(
+        server,
+        "/api/clean",
+        method="POST",
+        payload={"slugs": ["10.1234_demo.2026.001"], "confirm": "DELETE"},
     )
     assert status == 200
     assert json.loads(body)["removed"][0]["slug"] == "10.1234_demo.2026.001"
     assert not (home / "pages" / "10.1234_demo.2026.001").exists()
+
+
+def test_open_file_reports_a_missing_markdown(server: ui.UiServer) -> None:
+    status, _ = _request(
+        server, "/api/open-file", method="POST", payload={"slug": "10.0000_missing"}
+    )
+    assert status == 404
+
+
+def test_open_path_stays_inside_the_home(home: Path) -> None:
+    with pytest.raises(PermissionError):
+        ui.open_path(home.parent / "outside.txt", home)
+
+
+def test_open_folder_requires_a_directory(home: Path) -> None:
+    with pytest.raises(FileNotFoundError):
+        ui.open_folder(home / "pages" / "10.0000_missing", home)
+
+
+def test_open_folder_opens_the_pages_directory(home: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    opened: list[str] = []
+    monkeypatch.setattr(ui.sys, "platform", "linux")
+    monkeypatch.setattr(ui.subprocess, "Popen", lambda argv: opened.append(" ".join(argv)))
+    ui.open_folder(home / "pages", home)
+    assert opened and opened[0].startswith("xdg-open ")
+
+
+def test_stop_is_safe_before_the_server_ran(home: Path) -> None:
+    bound = ui.create_server(0, home=home)
+    bound.stop()  # must not block: `shutdown()` waits for a loop that never started

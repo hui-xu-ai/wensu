@@ -227,9 +227,6 @@ def build_parser() -> argparse.ArgumentParser:
     ui_cmd = sub.add_parser("ui", help="serve the local settings and library page")
     ui_cmd.add_argument("--port", type=int, default=None, help="listen port (default 19872)")
     ui_cmd.add_argument("--no-open", action="store_true", help="do not open the browser")
-    ui_cmd.add_argument(
-        "--new-token", action="store_true", help="rotate the bookmark token instead of reusing it"
-    )
 
     return parser
 
@@ -669,7 +666,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     if args.command == "ui":
         from .ui.server import serve_ui
 
-        return serve_ui(args.port, open_browser=not args.no_open, new_token=args.new_token)
+        return serve_ui(args.port, open_browser=not args.no_open)
 
     if args.command == "serve":
         from .bootstrap import build_service

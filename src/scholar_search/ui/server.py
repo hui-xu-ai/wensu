@@ -4,9 +4,12 @@ Design notes live in `docs/architecture/gui-web.md`. Three rules shape this file
 
 * **One address, any client.** The page has to work from a browser bookmark no matter
   which agent client the user runs, so nothing here knows about DSH.
-* **Loopback plus a one-run token.** A fixed port is a small attack surface: any local
-  page could try to POST to it. The token is printed in the URL, kept in
-  `sessionStorage`, and required on every `/api/*` call together with a same-origin check.
+* **Loopback plus a same-origin check.** The port is reachable by any local process, and a
+  page in the user's browser could try to POST to it. Nothing here needs a token in the
+  URL (a normal user should just open `http://127.0.0.1:19872/`): mutations are JSON-only,
+  the browser sends `Origin`/`Referer`, and anything not from this origin is refused. A
+  request without those headers (curl, a script) is a local process, which already has
+  more access than this page sells.
 * **Read is cheap, delete is explicit.** Listing never mutates anything; the destructive
   endpoint refuses unless the body carries the literal `DELETE` the page asks the user
   to type (the confirmation UI comes in the cleanup step).
@@ -16,7 +19,6 @@ from __future__ import annotations
 
 import json
 import os
-import secrets
 import subprocess
 import sys
 import threading
@@ -35,7 +37,6 @@ from .page import PAGE
 
 DEFAULT_PORT = 19872
 ENV_PORT = "SCHOLAR_SEARCH_UI_PORT"
-TOKEN_HEADER = "X-Wensu-Token"
 HOME_UI_STATE = "state"
 MAX_LIBRARY_RECORDS = 500
 
@@ -242,10 +243,9 @@ def open_folder(target: Path, home: Path | None = None) -> None:
 
 @dataclass
 class UiServer:
-    """A running local UI: the socket, the token, and how to stop it."""
+    """A running local UI: the socket and how to stop it."""
 
     server: ThreadingHTTPServer
-    token: str
     _thread: threading.Thread | None = field(default=None, repr=False)
 
     @property
@@ -254,7 +254,7 @@ class UiServer:
 
     @property
     def url(self) -> str:
-        return f"http://127.0.0.1:{self.port}/?t={self.token}"
+        return f"http://127.0.0.1:{self.port}/"
 
     def start(self) -> UiServer:
         thread = threading.Thread(target=self.server.serve_forever, name="wensu-ui", daemon=True)
@@ -271,9 +271,7 @@ class UiServer:
         self.server.server_close()
 
 
-def _handler_class(
-    token: str, home: Path | None, port_holder: dict[str, int]
-) -> type[BaseHTTPRequestHandler]:
+def _handler_class(home: Path | None, port_holder: dict[str, int]) -> type[BaseHTTPRequestHandler]:
     base = home or app_home()
 
     class Handler(BaseHTTPRequestHandler):
@@ -305,10 +303,15 @@ def _handler_class(
         def _error(self, status: HTTPStatus, reason: str) -> None:
             self._json(status, {"ok": False, "reason": reason})
 
-        def _authorized(self) -> bool:
-            if self.headers.get(TOKEN_HEADER, "") != token:
-                self._error(HTTPStatus.UNAUTHORIZED, "missing or wrong token")
-                return False
+        def _same_origin(self) -> bool:
+            """Refuse a browser request that came from another page.
+
+            A browser always sends `Origin` on a cross-site POST and `Referer` on a
+            cross-site GET, so checking them is what stops another open tab from driving
+            this page. No header at all means a local process (curl, a script, this
+            project's own tests) — those already run with the user's own access.
+            """
+
             origin = self.headers.get("origin") or self.headers.get("referer")
             if origin and f"127.0.0.1:{port_holder['port']}" not in origin:
                 self._error(HTTPStatus.FORBIDDEN, "cross-origin request refused")
@@ -330,22 +333,9 @@ def _handler_class(
         def do_GET(self) -> None:
             path = self.path.split("?", 1)[0]
             if path in ("/", "/index.html"):
-                supplied = ""
-                if "?" in self.path:
-                    query = self.path.split("?", 1)[1]
-                    for part in query.split("&"):
-                        if part.startswith("t="):
-                            supplied = part[2:]
-                if supplied != token:
-                    self._send(
-                        HTTPStatus.UNAUTHORIZED,
-                        "打开页面需要一次性 token（见 wensu ui 打印的地址）".encode(),
-                        "text/plain; charset=utf-8",
-                    )
-                    return
                 self._send(HTTPStatus.OK, PAGE.encode("utf-8"), "text/html; charset=utf-8")
                 return
-            if not self._authorized():
+            if not self._same_origin():
                 return
             if path == "/api/status":
                 self._json(HTTPStatus.OK, status_payload(base))
@@ -387,7 +377,7 @@ def _handler_class(
             self._error(HTTPStatus.NOT_FOUND, f"no such endpoint: {path}")
 
         def do_PUT(self) -> None:
-            if not self._authorized():
+            if not self._same_origin():
                 return
             path = self.path.split("?", 1)[0]
             body = self._body()
@@ -418,7 +408,7 @@ def _handler_class(
             self._error(HTTPStatus.NOT_FOUND, f"no such endpoint: {path}")
 
         def do_POST(self) -> None:
-            if not self._authorized():
+            if not self._same_origin():
                 return
             path = self.path.split("?", 1)[0]
             body = self._body()
@@ -493,32 +483,23 @@ class _UiHttpServer(ThreadingHTTPServer):
     """No address reuse: a second instance must fail to bind, not share the port.
 
     Measured 2026-12-04: with `allow_reuse_address` on (the stdlib default) three
-    `wensu ui` processes bound 19872 on Windows at once, the *oldest* answered every
-    request, and the token printed by the newest run was always rejected with 401.
+    `wensu ui` processes bound 19872 on Windows at once and the *oldest* answered every
+    request, so a page reload could show a stale build. A second instance must fail to
+    bind and say so instead.
     """
 
     allow_reuse_address = False
     daemon_threads = True
 
 
-def create_server(
-    port: int = DEFAULT_PORT, *, home: Path | None = None, token: str | None = None
-) -> UiServer:
+def create_server(port: int = DEFAULT_PORT, *, home: Path | None = None) -> UiServer:
     """Bind the loopback listener. `port=0` picks a free port (used by the tests)."""
 
-    chosen = token or secrets.token_urlsafe(24)
     holder = {"port": port}
-    handler = _handler_class(chosen, home, holder)
+    handler = _handler_class(home, holder)
     httpd = _UiHttpServer(("127.0.0.1", port), handler)
     holder["port"] = int(httpd.server_address[1])
-    return UiServer(server=httpd, token=chosen)
-
-
-def _stored_token() -> str | None:
-    """The token from a previous run, so a bookmark keeps working across restarts."""
-
-    stored = _read_json(_ui_state_path()).get("token")
-    return stored if isinstance(stored, str) and len(stored) >= 8 else None
+    return UiServer(server=httpd)
 
 
 def _write_state(server: UiServer) -> None:
@@ -527,7 +508,6 @@ def _write_state(server: UiServer) -> None:
     payload = {
         "pid": os.getpid(),
         "port": server.port,
-        "token": server.token,
         "url": server.url,
         "started_at": datetime.now(timezone.utc).isoformat(),
     }
@@ -543,18 +523,14 @@ def _clear_state() -> None:
         return
 
 
-def serve_ui(port: int | None = None, *, open_browser: bool = True, new_token: bool = False) -> int:
+def serve_ui(port: int | None = None, *, open_browser: bool = True) -> int:
     """Run the UI until interrupted. Returns a process exit code."""
 
     requested = (
         port if port is not None else int(os.environ.get(ENV_PORT, DEFAULT_PORT) or DEFAULT_PORT)
     )
-    # A fresh token every run would break the one thing this page promises: a bookmark
-    # that opens it. The token is therefore stored with the rest of the runtime state and
-    # reused; `--new-token` rotates it on purpose.
-    token = None if new_token else _stored_token()
     try:
-        server = create_server(requested, token=token)
+        server = create_server(requested)
     except OSError as error:
         existing = _read_json(_ui_state_path())
         if existing.get("port") == requested and isinstance(existing.get("url"), str):
@@ -568,18 +544,14 @@ def serve_ui(port: int | None = None, *, open_browser: bool = True, new_token: b
     try:
         _write_state(server)
     except OSError as error:
-        # A read-only home (or a restricted token) must not stop the page: the state file
-        # only lets a second `wensu ui` find the running one, it is not needed to serve.
+        # A read-only home must not stop the page: the state file only lets a second
+        # `wensu ui` find the running one, it is not needed to serve.
         print(
             f"wensu ui: could not record {_ui_state_path()} ({error}); serving anyway",
             file=sys.stderr,
         )
-    print(f"wensu ui: {server.url}")
-    print(
-        f"           固定入口: http://127.0.0.1:{server.port}/?t={server.token}  （存成书签即可）",
-        file=sys.stderr,
-    )
-    print("           Ctrl+C 结束；关闭页面不会影响 MCP 与命令行。", file=sys.stderr)
+    print(f"wensu ui: 打开 {server.url}  （可存成书签，地址固定）")
+    print("          Ctrl+C 结束；关闭页面不会影响 MCP 与命令行。", file=sys.stderr)
     if open_browser:
         webbrowser.open(server.url)
     try:
@@ -602,6 +574,5 @@ def main(argv: list[str] | None = None) -> int:
         "--port", type=int, default=None, help=f"listen port (default {DEFAULT_PORT})"
     )
     parser.add_argument("--no-open", action="store_true", help="do not open the browser")
-    parser.add_argument("--new-token", action="store_true", help="rotate the bookmark token")
     args = parser.parse_args(argv)
-    return serve_ui(args.port, open_browser=not args.no_open, new_token=args.new_token)
+    return serve_ui(args.port, open_browser=not args.no_open)
