@@ -285,7 +285,7 @@ def status_payload(home: Path | None = None) -> dict[str, Any]:
         "library": {
             "count": len(records),
             "bytes": sum(int(record["bytes"]) for record in records),
-            "root": str(base / "pages"),
+            "root": str(library.pages_root(base)),
         },
         "home": str(base),
         # The page says out loud whether this process can delete: a cleanup that cannot
@@ -495,7 +495,7 @@ def _handler_class(home: Path | None, port_holder: dict[str, int]) -> type[BaseH
                 self._html(
                     render.render_library(
                         records,
-                        str(base / "pages"),
+                        str(library.pages_root(base)),
                         tab,
                         query,
                         page=page,
@@ -523,7 +523,7 @@ def _handler_class(home: Path | None, port_holder: dict[str, int]) -> type[BaseH
                 values = dict(loaded.settings.as_dict())
                 # Show where the papers actually live: the switch is the only setting, but
                 # "where did it save" is still worth answering on the page.
-                values["pagesRoot"] = str(base / "pages")
+                values["pagesRoot"] = str(library.pages_root(base))
                 self._html(render.render_capture(values, loaded.warnings, tab, saved))
                 return
             if tab == "clean":
@@ -569,7 +569,11 @@ def _handler_class(home: Path | None, port_holder: dict[str, int]) -> type[BaseH
                 records = library_records(base)
                 self._json(
                     HTTPStatus.OK,
-                    {"records": records, "total": len(records), "root": str(base / "pages")},
+                    {
+                        "records": records,
+                        "total": len(records),
+                        "root": str(library.pages_root(base)),
+                    },
                 )
                 return
             if path == "/api/tools":
@@ -609,8 +613,9 @@ def _handler_class(home: Path | None, port_holder: dict[str, int]) -> type[BaseH
                 self._html(render.render_notice("找不到文章", "URL 里缺少 DOI 目录名。"))
                 return
             slug = parts[1]
-            folder = (base / "pages" / slug).resolve()
-            if folder.parent != (base / "pages").resolve() or not folder.is_dir():
+            root = library.pages_root(base)
+            folder = (root / slug).resolve()
+            if folder.parent != root.resolve() or not folder.is_dir():
                 self._html(render.render_notice("找不到文章", f"没有这个目录：{slug}"))
                 return
             markdown_file = folder / "md" / "page.md"
@@ -714,11 +719,13 @@ def _handler_class(home: Path | None, port_holder: dict[str, int]) -> type[BaseH
                 try:
                     if path in ("/do/open-md", "/do/open-mhtml"):
                         name = "md/page.md" if path == "/do/open-md" else "page.mhtml"
-                        target = (base / "pages" / str(body.get("slug") or "") / name).resolve()
+                        target = (
+                            library.pages_root(base) / str(body.get("slug") or "") / name
+                        ).resolve()
                         open_path(target, base)
                     else:
                         raw = str(body.get("path") or "")
-                        target = Path(raw) if raw.strip() else base / "pages"
+                        target = Path(raw) if raw.strip() else library.pages_root(base)
                         open_folder(target, base)
                 except (PermissionError, FileNotFoundError, OSError) as error:
                     # One click must end where it started: back on the library with a note,
@@ -905,7 +912,7 @@ def _handler_class(home: Path | None, port_holder: dict[str, int]) -> type[BaseH
                 if not isinstance(slug, str) or not slug.strip():
                     self._error(HTTPStatus.BAD_REQUEST, 'body must be {"slug": "<dir name>"}')
                     return
-                target = (base / "pages" / slug / "md" / "page.md").resolve()
+                target = (library.pages_root(base) / slug / "md" / "page.md").resolve()
                 try:
                     open_path(target, base)
                 except PermissionError as error:
@@ -921,7 +928,9 @@ def _handler_class(home: Path | None, port_holder: dict[str, int]) -> type[BaseH
                 return
             if path == "/api/open-folder":
                 raw = body.get("path")
-                target = Path(raw) if isinstance(raw, str) and raw.strip() else base / "pages"
+                target = (
+                    Path(raw) if isinstance(raw, str) and raw.strip() else library.pages_root(base)
+                )
                 try:
                     open_folder(target, base)
                 except PermissionError as error:

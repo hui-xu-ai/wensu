@@ -13,11 +13,33 @@ These tests are about the contract a *client* sees. They do not re-check that
 from __future__ import annotations
 
 import asyncio
+import os
+from collections.abc import Iterator
 from typing import Any
 
 import pytest
 
 from scholar_search.core.contracts import MAX_LIMIT, MAX_PAGE, MIN_PAGE
+
+
+@pytest.fixture(autouse=True, scope="module")
+def _isolated_home(tmp_path_factory: pytest.TempPathFactory) -> Iterator[None]:
+    """These tests describe the advertised contract, not one machine's settings.
+
+    `settings.json` may switch tools off for this user; without an isolated home the
+    contract silently shrank to whatever the GUI last saved (measured 2026-12-05). Module
+    scope on purpose: the `schemas` fixture is module-scoped and would otherwise run first.
+    """
+
+    previous = os.environ.get("SCHOLAR_SEARCH_HOME")
+    os.environ["SCHOLAR_SEARCH_HOME"] = str(tmp_path_factory.mktemp("schema-home"))
+    try:
+        yield
+    finally:
+        if previous is None:
+            os.environ.pop("SCHOLAR_SEARCH_HOME", None)
+        else:
+            os.environ["SCHOLAR_SEARCH_HOME"] = previous
 
 
 def _schemas() -> dict[str, dict[str, Any]]:
