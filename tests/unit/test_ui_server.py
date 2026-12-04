@@ -102,7 +102,20 @@ def test_tools_endpoint_reports_measured_schema_cost(server: ui.UiServer) -> Non
     assert sum(tool["tokens"] for tool in tools) > 1000
 
 
-def test_open_folder_refuses_paths_outside_the_home(home: Path) -> None:
+def test_open_file_refuses_a_slug_outside_the_library(server: ui.UiServer) -> None:
+    status, _ = _post(server, "/api/open-file", {"slug": "../../etc/passwd"})
+    assert status in (400, 404)
+
+
+def test_open_file_reports_a_missing_markdown(server: ui.UiServer) -> None:
+    status, _ = _post(server, "/api/open-file", {"slug": "10.0000_missing"})
+    assert status == 404
+
+
+def test_open_path_stays_inside_the_home(home: Path) -> None:
+    outside = home.parent / "outside.txt"
+    with pytest.raises(PermissionError):
+        ui.open_path(outside, home)
     with pytest.raises(PermissionError):
         ui.open_folder(home.parent, home)
 

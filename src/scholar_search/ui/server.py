@@ -206,18 +206,18 @@ def status_payload(home: Path | None = None) -> dict[str, Any]:
     }
 
 
-def open_folder(target: Path, home: Path | None = None) -> None:
-    """Open a directory in the desktop file manager.
+def open_path(target: Path, home: Path | None = None) -> None:
+    """Open a file or folder with the OS default handler.
 
-    Only paths inside the wensu home are allowed: the endpoint takes a path from a
-    web page, so anything else would be an arbitrary-file-open primitive.
+    Only paths inside the wensu home are allowed: the endpoint takes a path from a web
+    page, so anything else would be an arbitrary-file-open primitive.
     """
 
     base = (home or app_home()).resolve()
     resolved = target.resolve() if str(target) else base
     if resolved != base and base not in resolved.parents:
         raise PermissionError(f"refusing to open a path outside {base}")
-    if not resolved.is_dir():
+    if not resolved.exists():
         raise FileNotFoundError(str(resolved))
     if sys.platform == "win32":
         startfile = getattr(os, "startfile", None)
@@ -228,6 +228,16 @@ def open_folder(target: Path, home: Path | None = None) -> None:
         subprocess.Popen(["open", str(resolved)])
     else:
         subprocess.Popen(["xdg-open", str(resolved)])
+
+
+def open_folder(target: Path, home: Path | None = None) -> None:
+    """`open_path`, but a directory is required (the button that opens the library)."""
+
+    base = (home or app_home()).resolve()
+    resolved = target.resolve() if str(target) else base
+    if not resolved.is_dir():
+        raise FileNotFoundError(str(resolved))
+    open_path(resolved, base)
 
 
 @dataclass
@@ -438,6 +448,25 @@ def _handler_class(
                     self._error(HTTPStatus.INTERNAL_SERVER_ERROR, f"cleanup failed: {error}")
                     return
                 self._json(HTTPStatus.OK, result)
+                return
+            if path == "/api/open-file":
+                slug = body.get("slug")
+                if not isinstance(slug, str) or not slug.strip():
+                    self._error(HTTPStatus.BAD_REQUEST, 'body must be {"slug": "<dir name>"}')
+                    return
+                target = (base / "pages" / slug / "md" / "page.md").resolve()
+                try:
+                    open_path(target, base)
+                except PermissionError as error:
+                    self._error(HTTPStatus.BAD_REQUEST, str(error))
+                    return
+                except FileNotFoundError:
+                    self._error(HTTPStatus.NOT_FOUND, f"这篇还没有 Markdown：{target}")
+                    return
+                except OSError as error:
+                    self._error(HTTPStatus.INTERNAL_SERVER_ERROR, f"could not open: {error}")
+                    return
+                self._json(HTTPStatus.OK, {"ok": True, "opened": str(target)})
                 return
             if path == "/api/open-folder":
                 raw = body.get("path")

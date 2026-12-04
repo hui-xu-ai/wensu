@@ -228,7 +228,11 @@ function renderLibrary() {
     <td class="num">${bytes(r.bytes)}</td>
     <td class="num">${r.figures}</td>
     <td>${esc((r.capturedAt || '').slice(0, 16).replace('T', ' '))}</td>
-    <td><button class="act" data-open="${esc(r.path)}">打开文件夹</button></td>
+    <td>
+      <button class="act" data-md="${esc(r.slug)}" ${r.hasMd ? '' : 'disabled'}>打开 md</button>
+      <button class="act" data-doi="${esc(r.doi || r.slug)}">复制 DOI</button>
+      <button class="act" data-open="${esc(r.path)}">文件夹</button>
+    </td>
   </tr>`).join('');
   document.getElementById('libempty').hidden = rows.length > 0;
   const total = cached.reduce((n, r) => n + r.bytes, 0);
@@ -248,6 +252,18 @@ document.addEventListener('click', async (event) => {
     for (const button of document.querySelectorAll('nav button')) button.setAttribute('aria-current', String(button === tab));
     for (const section of document.querySelectorAll('section')) section.dataset.active = String(section.dataset.tab === tab.dataset.tab);
     if (tab.dataset.tab === 'library') await loadLibrary().catch(showError);
+    return;
+  }
+  const md = event.target.closest('[data-md]');
+  if (md) {
+    try { await api('/api/open-file', { method: 'POST', body: JSON.stringify({ slug: md.dataset.md }) }); }
+    catch (error) { alert(`打不开：${error.message}`); }
+    return;
+  }
+  const doi = event.target.closest('[data-doi]');
+  if (doi) {
+    try { await navigator.clipboard.writeText(doi.dataset.doi); doi.textContent = '已复制'; }
+    catch (error) { alert(`复制失败：${error.message}`); }
     return;
   }
   const open = event.target.closest('[data-open]');

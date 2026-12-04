@@ -1,5 +1,9 @@
 # 本地 Web GUI：功能设计（定案）
 
+> **状态（2026-12-04）**：概览 / 本地库 / 工具 / 抓取与保存 / 清理 五个分区均已实现并通过
+> 853 项单测与 `release-check` 11 门；`docs/architecture/gui-implementation.md` 是当时的实施路线。
+> 打开方式：`wensu ui` → 书签 `http://127.0.0.1:19872/?t=<token>`（token 跨重启复用）。
+
 > 为什么是"本地网页"而不是"插件里的页面"：GUI 只需要一个**任何客户端都能打开的固定地址**。
 > 这样 DSH 升版、换 Codex/Claude、只用终端，入口都只有一个——浏览器书签。**零宿主耦合**。
 > md 预览本轮不做（用系统默认程序打开，见 §5）。
@@ -60,6 +64,11 @@
 | `GET /api/status` | 版本三方、桥接、额度、库统计 |
 | `GET /api/settings` / `PUT /api/settings` | 读/写 `state/settings.json`（非法值回落 + `warnings`） |
 | `GET /api/library` | 扫描 `pages/`：slug/doi/title/year/channel/capturedAt/bytes/figures/hasMd |
+| `GET /api/tools` | 十个工具 + 用途 + schema 成本 + 是否启用 + 推荐集合 |
+| `PUT /api/settings` | `{patch}` → 合并写入 `state/settings.json`，返回校验后的值与 `warnings` |
+| `POST /api/clean/plan` | `{slugs}` → 绝对路径 + 体积 + 被拒项（只读，不删） |
+| `POST /api/clean` | `{slugs, confirm:"DELETE"}` → 删除并写 `audit/`（缺 confirm 返回 403） |
+| `POST /api/open-file` | `{slug}` → 用系统默认程序打开 `pages/<slug>/md/page.md` |
 | `POST /api/clean` | `{slugs:[], confirm}` → 删 `pages/<slug>` 与指定 `exports/`；写 audit |
 | `POST /api/pick-folder` | 弹系统文件夹选择框，返回绝对路径（tkinter / PowerShell 兜底） |
 | `POST /api/open-folder` | `{path}` → `explorer.exe <path>`（macOS/Linux 用 `open`/`xdg-open`） |
