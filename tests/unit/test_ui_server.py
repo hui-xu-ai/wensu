@@ -144,6 +144,14 @@ def test_the_open_actions_say_what_they_asked_for(
     assert "已在系统里打开" in body.decode()
 
 
+def test_writable_home_detects_a_library_that_cannot_be_written(tmp_path: Path) -> None:
+    assert ui.writable_home(tmp_path) is True
+    blocked = tmp_path / "readonly"
+    blocked.mkdir()
+    (blocked / "pages").write_text("not a directory", encoding="utf-8")
+    assert ui.writable_home(blocked) is False
+
+
 def test_status_reports_versions_and_library(server: ui.UiServer) -> None:
     status, body = _request(server, "/api/status")
     assert status == 200

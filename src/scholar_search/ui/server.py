@@ -96,6 +96,28 @@ def _asset_type(suffix: str) -> str:
     return _ASSET_TYPES.get(suffix.lower(), "application/octet-stream")
 
 
+def _pages_dir(home: Path | None = None) -> Path:
+    return (home or app_home()) / "pages"
+
+
+def writable_home(home: Path | None = None) -> bool:
+    """Can this process create and remove a file inside `pages/`?
+
+    The GUI's only destructive action is deleting a page directory, so a run that cannot
+    write there will fail every cleanup no matter what the page does.
+    """
+
+    folder = _pages_dir(home)
+    try:
+        folder.mkdir(parents=True, exist_ok=True)
+        probe = folder / ".wensu-write-probe"
+        probe.write_text("x", encoding="utf-8")
+        probe.unlink()
+    except OSError:
+        return False
+    return True
+
+
 def _log_path() -> Path:
     """Where request and page-error lines go. Overridable so a restricted home can
     still be diagnosed: `SCHOLAR_SEARCH_UI_LOG` may point at any writable file."""
@@ -949,6 +971,17 @@ def serve_ui(port: int | None = None, *, open_browser: bool = True) -> int:
         # `wensu ui` find the running one, it is not needed to serve.
         print(
             f"wensu ui: could not record {_ui_state_path()} ({error}); serving anyway",
+            file=sys.stderr,
+        )
+    probe = writable_home()
+    if not probe:
+        # A restricted launcher (agent sandbox, service account) can read the library but
+        # not delete from it. Saying so at startup is far kinder than letting every cleanup
+        # click fail later.
+        print(
+            "wensu ui: 警告——当前进程对 "
+            f"{_pages_dir()} 没有写权限，删除文献、保存设置都会失败。\n"
+            "          请在你自己的终端窗口里运行本命令，而不是由其他程序在后台启动。",
             file=sys.stderr,
         )
     print(f"wensu ui: 打开 {server.url}  （可存成书签，地址固定）")
