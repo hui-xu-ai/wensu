@@ -4,6 +4,48 @@ All notable changes to this project are documented here.
 Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 Versioning: [Semantic Versioning](https://semver.org/).
 
+## [0.18.0] - 2026-12-04
+
+### Added — 本地设置页 `wensu ui`：一个固定网址，管理版本、本地库、工具开关与清理
+
+浏览器打开 `http://127.0.0.1:19872/` 即可，无需记 token、无需命令行。页面由 Python **服务端渲染**，
+不依赖页面脚本：五个分区（概览 / 本地库 / 工具 / 抓取与保存 / 清理）与所有按钮都是原生表单提交——
+这是被真实故障逼出来的设计：本机浏览器里页面脚本根本没执行，服务端日志连一条 `/api` 请求都没有，
+而页面看起来只是"按钮没反应"。
+
+- 概览：CLI / 扩展 / bundle 三方版本对齐、桥接状态、今日额度、本地库篇数与占用，以及**写权限**。
+  写权限不是装饰：`%LOCALAPPDATA%\scholar-search` 的 ACL 给用户完全控制、PowerShell 能写，
+  而 `python.exe` 被安全软件拦（`WinError 5`），于是"点确认删除后文献还在"。现在页面直接说"只读"。
+- 本地库：分页（20/50/100）、按 DOI/标题/年份/渠道筛选、**站内阅读 Markdown**（自己渲染，不靠系统默认程序）、
+  打开网页快照、用系统程序打开 md/mhtml、打开所在文件夹。
+- 工具：逐个开关 MCP 工具，实时显示"已启用 N/10 · 常驻 ≈tokens"；保存后提示需重启插件生效。
+- 抓取与保存：图片抓取方式、CDP 挂调试器、采集窗口、保存位置、保留历史。
+- 清理：勾选 → 「删除选中」在同一页变成「确认删除 N 项」/「取消」，列出绝对路径与体积；
+  服务端仍强制 `confirm: "DELETE"`。删除结果如实报告：只删成功才显示"已删除 N 项"。
+
+### Added — 本地优先的能力：Markdown 图注
+
+`page2md` 现在把页面自己的图注写到图片下方（`*Figure 1 …*`），不再只藏在 `![…](…)` 的 alt 文本里。
+
+- 图注候选按分数挑选：以 `Figure/Fig/Scheme/Table` 开头 +3、长度 ≥40 +2、像编号（`g001`）−4、
+  以 `Download`/`Open in`/`Details are in the caption` 开头 −4。
+- 来源覆盖 `figcaption`、`class` 含 `caption`/`description`/`legend` 的容器、`img@alt`、`img@title`——
+  MDPI 把整条图注放在 `alt`，Wiley 放在 `div.figure__caption`，ACS 用 `figcaption`。
+- 同一张图只列一次（含 `…-g001-550.webp` 这类尺寸变体），重复图注不再出现。
+- 真实链路验证：`page_read` 抓 Wiley `10.1002/anie.202100006`（1 配额单位）→ 本仓库 `page2md` → 5 图 / 4 条真图注。
+
+### Fixed
+
+- `page2md` 原地转换（`pages/<DOI>/page.mhtml` → `pages/<DOI>/md/`）不再把捕获文件复制进 `md/`：
+  此前每篇文献在磁盘上存两份相同 MHTML（实测每篇约 3 MB）。
+- 打开类动作（md / mhtml / 文件夹）失败时页面显示原因，不再静默。
+- `wensu ui` 启动自检：Python 无法写入文献目录时明确提示要加白名单的程序与目录，并给出
+  `SCHOLAR_SEARCH_HOME` 备选方案；端口被占用时给出可操作提示。
+- UI 请求日志在 `state/` 不可写时回退到系统临时目录，保证"点了没反应"总有日志可查。
+
+### Changed
+
+- 版本号五处同步到 `0.18.0`；扩展的 service worker 随版本改名为 `background-0.18.0.js`。
 ## [0.17.11] - 2026-12-03
 
 ### Fixed — DSH 升到 0.2.2-rc.5 后 bundle 被版本闸门拒在激活前
