@@ -34,7 +34,7 @@ from urllib.parse import parse_qs
 from .. import __version__, library, settings
 from ..core import doctor
 from ..core.config import HARD, app_home, browser_state_paths
-from .page import PAGE
+from . import render
 
 DEFAULT_PORT = 19872
 ENV_PORT = "SCHOLAR_SEARCH_UI_PORT"
@@ -64,6 +64,14 @@ def _state_dir() -> Path:
 
 def _ui_state_path() -> Path:
     return _state_dir() / "ui.json"
+
+
+def _log_path() -> Path:
+    """Where request and page-error lines go. Overridable so a restricted home can
+    still be diagnosed: `SCHOLAR_SEARCH_UI_LOG` may point at any writable file."""
+
+    override = os.environ.get("SCHOLAR_SEARCH_UI_LOG")
+    return Path(override).expanduser() if override else _state_dir() / "ui.log"
 
 
 def _read_json(path: Path) -> dict[str, Any]:
@@ -292,7 +300,7 @@ def _handler_class(home: Path | None, port_holder: dict[str, int]) -> type[BaseH
             try:
                 stamp = datetime.now(timezone.utc).isoformat()
                 line = f"{stamp} {self.command} {self.path} {format % args}\n"
-                path = _state_dir() / "ui.log"
+                path = _log_path()
                 path.parent.mkdir(parents=True, exist_ok=True)
                 with path.open("a", encoding="utf-8") as handle:
                     handle.write(line)
@@ -365,11 +373,71 @@ def _handler_class(home: Path | None, port_holder: dict[str, int]) -> type[BaseH
             self.send_header("content-length", "0")
             self.end_headers()
 
+        # -- helpers for the server-rendered pages ---------------------
+        def _query(self) -> dict[str, str]:
+            raw = self.path.split("?", 1)[1] if "?" in self.path else ""
+            parsed = parse_qs(raw, keep_blank_values=True)
+            return {key: values[0] for key, values in parsed.items()}
+
+        def _see_other(self, location: str) -> None:
+            self.send_response(HTTPStatus.SEE_OTHER)
+            self.send_header("location", location)
+            self.send_header("content-length", "0")
+            self.end_headers()
+
+        def _html(self, markup: str) -> None:
+            self._send(HTTPStatus.OK, markup.encode("utf-8"), "text/html; charset=utf-8")
+
+        def _render(
+            self, tab: str, query: str = "", saved: bool = False, message: str = ""
+        ) -> None:
+            if tab == "library":
+                records = library_records(base)
+                if query:
+                    needle = query.casefold()
+                    records = [
+                        record
+                        for record in records
+                        if needle
+                        in " ".join(
+                            str(record.get(key) or "")
+                            for key in ("doi", "slug", "title", "year", "channel")
+                        ).casefold()
+                    ]
+                self._html(render.render_library(records, str(base / "pages"), tab, query))
+                return
+            if tab == "tools":
+                loaded = settings.load(base)
+                enabled = set(loaded.settings.mcp_tools)
+                tools = [
+                    {"name": name, "purpose": purpose, "tokens": tokens, "enabled": name in enabled}
+                    for name, purpose, tokens in TOOL_COSTS
+                ]
+                self._html(
+                    render.render_tools(
+                        tools, list(settings.RECOMMENDED_TOOLS), loaded.warnings, tab, saved
+                    )
+                )
+                return
+            if tab == "capture":
+                loaded = settings.load(base)
+                self._html(
+                    render.render_capture(loaded.settings.as_dict(), loaded.warnings, tab, saved)
+                )
+                return
+            if tab == "clean":
+                self._html(render.render_clean(library_records(base), tab, message))
+                return
+            self._html(render.render_overview(status_payload(base), "overview"))
+
         # -- routes ---------------------------------------------------
         def do_GET(self) -> None:
             path = self.path.split("?", 1)[0]
-            if path in ("/", "/index.html"):
-                self._send(HTTPStatus.OK, PAGE.encode("utf-8"), "text/html; charset=utf-8")
+            query = self._query()
+            if path == "/" and not self.path.startswith("/api/"):
+                self._render(
+                    query.get("tab", "overview"), query.get("q", ""), query.get("saved") == "1"
+                )
                 return
             if not self._same_origin():
                 return
@@ -384,7 +452,7 @@ def _handler_class(home: Path | None, port_holder: dict[str, int]) -> type[BaseH
                 )
                 return
             if path == "/api/tools":
-                loaded = settings.load()
+                loaded = settings.load(base)
                 enabled = set(loaded.settings.mcp_tools)
                 self._json(
                     HTTPStatus.OK,
@@ -404,7 +472,7 @@ def _handler_class(home: Path | None, port_holder: dict[str, int]) -> type[BaseH
                 )
                 return
             if path == "/api/settings":
-                loaded = settings.load()
+                loaded = settings.load(base)
                 self._json(
                     HTTPStatus.OK,
                     {"settings": loaded.settings.as_dict(), "warnings": loaded.warnings},
@@ -423,7 +491,7 @@ def _handler_class(home: Path | None, port_holder: dict[str, int]) -> type[BaseH
                     self._error(HTTPStatus.BAD_REQUEST, 'body must be {"patch": {...}}')
                     return
                 try:
-                    loaded = settings.save(patch)
+                    loaded = settings.save(patch, base)
                 except OSError as error:
                     self._error(
                         HTTPStatus.INTERNAL_SERVER_ERROR, f"could not write settings: {error}"
@@ -434,8 +502,6 @@ def _handler_class(home: Path | None, port_holder: dict[str, int]) -> type[BaseH
                     {
                         "settings": loaded.settings.as_dict(),
                         "warnings": loaded.warnings,
-                        # The MCP row reads the whitelist once at handshake, so the change is
-                        # on disk but not in the running server until it restarts.
                         "restartRequired": True,
                         "restartHint": "重启 DSH 里的 wensu 插件（或重启 DSH）后，工具开关才生效",
                     },
@@ -443,17 +509,98 @@ def _handler_class(home: Path | None, port_holder: dict[str, int]) -> type[BaseH
                 return
             self._error(HTTPStatus.NOT_FOUND, f"no such endpoint: {path}")
 
+        # -- form posts (the page needs no JavaScript for these) --------
+        def _form(self, path: str, body: dict[str, Any]) -> bool:
+            if path == "/do/open-md":
+                slug = str(body.get("slug") or "")
+                try:
+                    open_path((base / "pages" / slug / "md" / "page.md").resolve(), base)
+                except (PermissionError, FileNotFoundError, OSError) as error:
+                    self._render("library", "", message=f"打不开：{error}")
+                    return True
+                self._see_other("/?tab=library")
+                return True
+            if path == "/do/open-folder":
+                raw = str(body.get("path") or "")
+                target = Path(raw) if raw.strip() else base / "pages"
+                try:
+                    open_folder(target, base)
+                except (PermissionError, FileNotFoundError, OSError) as error:
+                    self._render("library", "", message=f"打不开：{error}")
+                    return True
+                self._see_other("/?tab=library")
+                return True
+            if path == "/do/tools":
+                chosen = body.get("tools")
+                names = chosen if isinstance(chosen, list) else ([chosen] if chosen else [])
+                try:
+                    settings.save({"mcpTools": names}, base)
+                except OSError as error:
+                    self._render("tools", message=f"保存失败：{error}")
+                    return True
+                self._see_other("/?tab=tools&saved=1")
+                return True
+            if path == "/do/capture":
+                patch: dict[str, Any] = {
+                    "figures": str(body.get("figures") or "cdp"),
+                    "cdpAttach": body.get("cdpAttach") == "1",
+                    "keepHistory": body.get("keepHistory") == "1",
+                    "libraryRoot": str(body.get("libraryRoot") or "").strip(),
+                }
+                try:
+                    patch["settleMs"] = int(str(body.get("settleMs") or "800"))
+                except ValueError:
+                    patch["settleMs"] = 800
+                try:
+                    settings.save(patch, base)
+                except OSError as error:
+                    self._render("capture", message=f"保存失败：{error}")
+                    return True
+                self._see_other("/?tab=capture&saved=1")
+                return True
+            if path == "/do/clean-plan":
+                chosen = body.get("slugs")
+                slugs = chosen if isinstance(chosen, list) else ([chosen] if chosen else [])
+                planned = library.plan([str(slug) for slug in slugs], base)
+                markup = render.render_confirm(
+                    [
+                        {"slug": item.slug, "path": str(item.path), "bytes": item.bytes}
+                        for item in planned.items
+                    ],
+                    [{"slug": slug, "reason": reason} for slug, reason in planned.rejected],
+                    planned.bytes,
+                )
+                self._html(markup)
+                return True
+            if path == "/do/clean":
+                chosen = body.get("slugs")
+                slugs = chosen if isinstance(chosen, list) else ([chosen] if chosen else [])
+                confirm = str(body.get("confirm") or "")
+                try:
+                    result = library.remove([str(slug) for slug in slugs], confirm, base)
+                except PermissionError as error:
+                    self._render("clean", "", message=f"删除被拒绝：{error}")
+                    return True
+                self._see_other(f"/?tab=clean&removed={len(result['removed'])}")
+                return True
+            return False
+
         def do_POST(self) -> None:
-            if not self._same_origin():
-                return
             path = self.path.split("?", 1)[0]
             body = self._body()
+            if path.startswith("/do/"):
+                if self._form(path, body):
+                    return
+                self._error(HTTPStatus.NOT_FOUND, f"no such action: {path}")
+                return
+            if not self._same_origin():
+                return
             if path == "/api/log":
                 # The page reports its own JS errors here; without it a broken handler is
                 # invisible in a browser the agent cannot see.
                 message = body.get("message")
                 try:
-                    log_path = _state_dir() / "ui.log"
+                    log_path = _log_path()
                     log_path.parent.mkdir(parents=True, exist_ok=True)
                     with log_path.open("a", encoding="utf-8") as handle:
                         handle.write(
@@ -507,10 +654,7 @@ def _handler_class(home: Path | None, port_holder: dict[str, int]) -> type[BaseH
                 except OSError as error:
                     self._error(HTTPStatus.INTERNAL_SERVER_ERROR, f"could not open: {error}")
                     return
-                if self._is_form():
-                    self._form_sink()
-                else:
-                    self._json(HTTPStatus.OK, {"ok": True, "opened": str(target)})
+                self._json(HTTPStatus.OK, {"ok": True, "opened": str(target)})
                 return
             if path == "/api/open-folder":
                 raw = body.get("path")
@@ -526,10 +670,7 @@ def _handler_class(home: Path | None, port_holder: dict[str, int]) -> type[BaseH
                 except OSError as error:
                     self._error(HTTPStatus.INTERNAL_SERVER_ERROR, f"could not open: {error}")
                     return
-                if self._is_form():
-                    self._form_sink()
-                else:
-                    self._json(HTTPStatus.OK, {"ok": True, "opened": str(target)})
+                self._json(HTTPStatus.OK, {"ok": True, "opened": str(target)})
                 return
             self._error(HTTPStatus.NOT_FOUND, f"no such endpoint: {path}")
 

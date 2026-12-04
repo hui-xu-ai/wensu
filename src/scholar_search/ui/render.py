@@ -1,0 +1,332 @@
+"""Server-rendered HTML for the local UI.
+
+The first version rendered in the browser and fetched JSON. Two independent clients
+(the user's Edge and a headless Edge) showed the static shell and no data at all while
+the server logged zero `/api` requests — the page's script never ran, and there was no
+console to read. A local, single-user tool does not need that risk: every section is
+rendered here, every action is a plain `<form>` post, and the only script left is one
+`onsubmit` confirmation.
+
+That also makes the page usable when JavaScript is disabled or a security product
+blocks inline scripts, which is exactly the failure the browser showed.
+"""
+
+# ruff: noqa: E501
+from __future__ import annotations
+
+from collections.abc import Iterable, Mapping, Sequence
+from html import escape
+from typing import Any
+from urllib.parse import quote
+
+TABS: tuple[tuple[str, str], ...] = (
+    ("overview", "概览"),
+    ("library", "本地库"),
+    ("tools", "工具"),
+    ("capture", "抓取与保存"),
+    ("clean", "清理"),
+)
+
+STYLE = """
+:root { --bg:#fff; --fg:#1b1f24; --muted:#5c6672; --line:#e3e7ec; --card:#f7f8fa; --accent:#247bbf; --warn:#b26b00; --bad:#b3261e; }
+@media (prefers-color-scheme: dark) { :root { --bg:#14171a; --fg:#e6e9ed; --muted:#9aa4af; --line:#2a2f35; --card:#1b1f23; --accent:#5aa9e6; --warn:#e0a44a; --bad:#ef7a72; } }
+* { box-sizing: border-box; }
+body { margin:0; background:var(--bg); color:var(--fg); font:14px/1.55 "Segoe UI","Microsoft YaHei",system-ui,sans-serif; }
+header { display:flex; align-items:baseline; gap:12px; padding:18px 24px; border-bottom:1px solid var(--line); }
+header h1 { margin:0; font-size:17px; font-weight:600; }
+header .ver { color:var(--muted); font-size:12px; }
+main { display:grid; grid-template-columns:168px 1fr; min-height:calc(100vh - 62px); }
+nav { border-right:1px solid var(--line); padding:14px 10px; }
+nav a { display:block; padding:8px 10px; margin-bottom:4px; border-radius:8px; color:var(--fg); text-decoration:none; }
+nav a[aria-current="page"] { background:var(--card); font-weight:600; }
+section { padding:20px 24px; }
+h2 { margin:0 0 4px; font-size:15px; }
+.hint { color:var(--muted); margin:0 0 16px; font-size:13px; }
+.grid { display:grid; grid-template-columns:repeat(auto-fit,minmax(230px,1fr)); gap:12px; }
+.card { background:var(--card); border:1px solid var(--line); border-radius:10px; padding:12px 14px; }
+.card h3 { margin:0 0 6px; font-size:12px; text-transform:uppercase; letter-spacing:.04em; color:var(--muted); }
+.card .big { font-size:20px; font-weight:600; }
+.card .sub { color:var(--muted); font-size:12px; }
+.ok { color:var(--accent); } .warn { color:var(--warn); } .bad { color:var(--bad); }
+table { width:100%; border-collapse:collapse; margin-top:10px; font-size:13px; }
+th, td { text-align:left; padding:7px 8px; border-bottom:1px solid var(--line); vertical-align:top; }
+th { color:var(--muted); font-weight:500; white-space:nowrap; }
+td.num, th.num { text-align:right; font-variant-numeric:tabular-nums; white-space:nowrap; }
+button { white-space:nowrap; border:1px solid var(--line); background:var(--bg); color:var(--fg); border-radius:7px; padding:5px 10px; font:inherit; cursor:pointer; }
+button:hover { border-color:var(--accent); color:var(--accent); }
+button.primary { background:var(--accent); border-color:var(--accent); color:#fff; }
+form.inline { display:inline; }
+.toolbar { display:flex; gap:10px; align-items:center; flex-wrap:wrap; margin-bottom:8px; }
+input[type="search"] { padding:7px 10px; border:1px solid var(--line); border-radius:8px; background:var(--bg); color:var(--fg); font:inherit; }
+.notice { border:1px solid var(--line); background:var(--card); border-radius:8px; padding:10px 12px; margin:0 0 14px; }
+footer { color:var(--muted); font-size:12px; padding:12px 24px; border-top:1px solid var(--line); }
+"""
+
+
+def human_bytes(size: int) -> str:
+    if size >= 1024 * 1024:
+        return f"{size / 1048576:.1f} MB"
+    return f"{max(1, round(size / 1024))} KB"
+
+
+def _card(title: str, big: str, sub: str, tone: str = "") -> str:
+    return (
+        f'<div class="card"><h3>{escape(title)}</h3>'
+        f'<div class="big {tone}">{escape(big)}</div>'
+        f'<div class="sub">{escape(sub)}</div></div>'
+    )
+
+
+def _shell(title: str, version: str, tab: str, body: str) -> str:
+    links = "".join(
+        f'<a href="/?tab={key}"{" aria-current=page" if key == tab else ""}>{escape(label)}</a>'
+        for key, label in TABS
+    )
+    return f"""<!doctype html>
+<html lang="zh-CN"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>文溯 · 设置与本地库</title><style>{STYLE}</style></head>
+<body>
+<header><h1>文溯 · 设置与本地库</h1><span class="ver">{escape(version)}</span></header>
+<main><nav>{links}</nav><section>{body}</section></main>
+<footer>只监听 127.0.0.1；关闭本页不影响命令行与 MCP。</footer>
+</body></html>"""
+
+
+def render_overview(status: Mapping[str, Any], tab: str = "overview") -> str:
+    verdict = str(status.get("verdict") or "unknown")
+    tone = "ok" if verdict == "ok" else "bad" if verdict == "mismatch" else "warn"
+    bridge = status.get("bridge") or {}
+    quota = status.get("quota") or {}
+    library = status.get("library") or {}
+    body = [
+        "<h2>概览</h2>",
+        '<p class="hint">版本、桥接与额度。数据来自 wensu doctor 与本地状态文件。</p>',
+        '<div class="grid">',
+        _card(
+            "版本对齐",
+            verdict,
+            f"CLI {status.get('cli')} / 扩展 {status.get('extension') or '未检测'} / "
+            f"bundle {status.get('bundle') or '未安装'}",
+            tone,
+        ),
+        _card(
+            "桥接",
+            "已连接" if bridge.get("alive") else "未连接",
+            f"PID {bridge.get('pid')} · 端口 {bridge.get('port')}"
+            if bridge.get("alive")
+            else "浏览器扩展未运行",
+            "ok" if bridge.get("alive") else "warn",
+        ),
+        _card(
+            "今日额度",
+            f"{quota.get('remaining')} / {quota.get('limit')}",
+            f"冷却至 {quota.get('cooldown_until')}" if quota.get("cooldown_until") else "无冷却",
+            "bad" if quota.get("cooldown_until") else "",
+        ),
+        _card(
+            "本地库",
+            f"{library.get('count')} 篇",
+            f"占用 {human_bytes(int(library.get('bytes') or 0))}",
+        ),
+        "</div>",
+        '<div class="toolbar" style="margin-top:16px">',
+        '<form class="inline" method="post" action="/do/open-folder">'
+        '<input type="hidden" name="path" value=""><button class="primary">打开文献文件夹</button></form>',
+        f'<span class="sub">{escape(str(library.get("root") or ""))}</span>',
+        "</div>",
+    ]
+    return _shell("概览", f"CLI {status.get('cli')}", tab, "".join(body))
+
+
+def render_library(
+    records: Sequence[Mapping[str, Any]], root: str, tab: str = "library", query: str = ""
+) -> str:
+    rows = []
+    for record in records:
+        slug = escape(str(record.get("slug") or ""))
+        doi = escape(str(record.get("doi") or record.get("slug") or ""))
+        title = escape(str(record.get("title") or "（无标题）"))
+        has_md = bool(record.get("hasMd"))
+        open_md = (
+            f'<form class="inline" method="post" action="/do/open-md">'
+            f'<input type="hidden" name="slug" value="{slug}"><button>打开 md</button></form>'
+            if has_md
+            else '<span class="sub">无 md</span>'
+        )
+        rows.append(
+            f"<tr><td><code>{doi}</code></td><td>{title}</td>"
+            f'<td class="num">{escape(str(record.get("year") or ""))}</td>'
+            f"<td>{escape(str(record.get('channel') or ''))}</td>"
+            f'<td class="num">{human_bytes(int(record.get("bytes") or 0))}</td>'
+            f'<td class="num">{record.get("figures")}</td>'
+            f"<td>{escape(str(record.get('capturedAt') or '')[:16].replace('T', ' '))}</td>"
+            f"<td>{open_md} "
+            f'<form class="inline" method="post" action="/do/open-folder">'
+            f'<input type="hidden" name="path" value="{escape(str(record.get("path") or ""))}">'
+            f"<button>文件夹</button></form></td></tr>"
+        )
+    total = sum(int(record.get("bytes") or 0) for record in records)
+    head = [
+        "<h2>本地库</h2>",
+        '<p class="hint">一个 DOI 一个文件夹，<code>/</code> 已替换为 <code>_</code>。文件由系统默认程序打开。</p>',
+        '<div class="toolbar">',
+        f'<form method="get" action="/"><input type="hidden" name="tab" value="library">'
+        f'<input type="search" name="q" value="{escape(query)}" placeholder="搜索 DOI / 标题 / 年份 / 渠道"> '
+        f"<button>搜索</button></form>",
+        '<form class="inline" method="post" action="/do/open-folder">'
+        '<input type="hidden" name="path" value=""><button>打开文献文件夹</button></form>',
+        f'<span class="sub">{len(records)} 篇 · {human_bytes(total)}</span>',
+        "</div>",
+    ]
+    if not records:
+        head.append('<p class="hint">没有匹配的条目。</p>')
+        return _shell("本地库", root, tab, "".join(head))
+    table = (
+        '<table><thead><tr><th>DOI / 文件夹</th><th>标题</th><th class="num">年份</th><th>渠道</th>'
+        '<th class="num">占用</th><th class="num">图</th><th>抓取时间</th><th>操作</th></tr></thead><tbody>'
+        + "".join(rows)
+        + "</tbody></table>"
+    )
+    return _shell(
+        "本地库", f"共 {len(records)} 篇 · {human_bytes(total)}", tab, "".join(head) + table
+    )
+
+
+def render_tools(
+    tools: Iterable[Mapping[str, Any]],
+    recommended: Sequence[str],
+    warnings: Sequence[str],
+    tab: str = "tools",
+    saved: bool = False,
+) -> str:
+    tools = list(tools)
+    enabled = [tool for tool in tools if tool.get("enabled")]
+    cost = sum(int(tool.get("tokens") or 0) for tool in enabled)
+    rows = "".join(
+        f'<tr><td><input type="checkbox" name="tools" value="{escape(str(tool["name"]))}"'
+        f"{' checked' if tool.get('enabled') else ''}></td>"
+        f"<td><code>{escape(str(tool['name']))}</code></td>"
+        f"<td>{escape(str(tool.get('purpose') or ''))}</td>"
+        f'<td class="num">{tool.get("tokens")}</td></tr>'
+        for tool in tools
+    )
+    notice = (
+        '<p class="notice">已保存。重启 DSH 里的 wensu 插件（或重启 DSH）后，工具开关才生效。</p>'
+        if saved
+        else ""
+    )
+    warn = f'<p class="hint bad">{escape("；".join(warnings))}</p>' if warnings else ""
+    body = f"""<h2>工具</h2>
+<p class="hint">关掉的工具不再注册给 agent，也就不再占用每次请求的前缀；命令行始终可用。</p>
+{notice}{warn}
+<form method="post" action="/do/tools">
+<p class="hint">已启用 {len(enabled)}/{len(tools)} · 常驻 ≈{cost} tokens</p>
+<table><thead><tr><th>开</th><th>工具</th><th>用途</th><th class="num">常驻≈tokens</th></tr></thead>
+<tbody>{rows}</tbody></table>
+<div class="toolbar" style="margin-top:12px">
+<button class="primary">保存</button>
+<span class="sub">推荐集合：{escape(", ".join(recommended))}</span>
+</div></form>"""
+    return _shell("工具", "MCP", tab, body)
+
+
+def render_capture(
+    values: Mapping[str, Any],
+    warnings: Sequence[str],
+    tab: str = "capture",
+    saved: bool = False,
+) -> str:
+    figures = str(values.get("figures") or "cdp")
+    options = "".join(
+        f'<option value="{value}"{" selected" if value == figures else ""}>{label}</option>'
+        for value, label in (
+            ("cdp", "CDP（推荐，最全）"),
+            ("mhtml", "MHTML 兜底"),
+            ("off", "关闭（只转文字）"),
+        )
+    )
+    notice = '<p class="notice">已保存，下次抓取生效。</p>' if saved else ""
+    warn = f'<p class="hint bad">{escape("；".join(warnings))}</p>' if warnings else ""
+    checked_attach = " checked" if values.get("cdpAttach") else ""
+    checked_history = " checked" if values.get("keepHistory") else ""
+    body = f"""<h2>抓取与保存</h2>
+<p class="hint">参数存进 <code>state/settings.json</code>，下一次抓取生效。</p>
+{notice}{warn}
+<form method="post" action="/do/capture">
+<div class="grid">
+  <div class="card"><h3>图片抓取</h3><select name="figures">{options}</select></div>
+  <div class="card"><h3>附加调试器</h3>
+    <label><input type="checkbox" name="cdpAttach" value="1"{checked_attach}> CDP 抓图时挂调试器</label>
+    <div class="sub">验证页上会自动 detach</div></div>
+  <div class="card"><h3>采集窗口 (ms)</h3>
+    <input type="number" name="settleMs" min="300" max="3000" step="100" value="{int(values.get("settleMs") or 800)}">
+    <div class="sub">有图没响应时，等这么久再采一次</div></div>
+  <div class="card"><h3>保存位置</h3>
+    <input type="text" name="libraryRoot" style="width:100%" value="{escape(str(values.get("libraryRoot") or ""))}"
+           placeholder="留空＝默认 pages 目录">
+    <div class="sub">当前：{escape(str(values.get("libraryRoot") or "默认 pages 目录"))}</div></div>
+  <div class="card"><h3>保留历史</h3>
+    <label><input type="checkbox" name="keepHistory" value="1"{checked_history}> 同一 DOI 再抓时归档旧结果</label></div>
+</div>
+<div class="toolbar" style="margin-top:14px"><button class="primary">保存</button></div>
+</form>"""
+    return _shell("抓取与保存", "settings", tab, body)
+
+
+def render_clean(
+    records: Sequence[Mapping[str, Any]],
+    tab: str = "clean",
+    message: str = "",
+) -> str:
+    rows = "".join(
+        f'<tr><td><input type="checkbox" name="slugs" value="{escape(str(record.get("slug") or ""))}"></td>'
+        f"<td><code>{escape(str(record.get('doi') or record.get('slug') or ''))}</code></td>"
+        f"<td>{escape(str(record.get('title') or '（无标题）'))}</td>"
+        f'<td class="num">{human_bytes(int(record.get("bytes") or 0))}</td></tr>'
+        for record in records
+    )
+    notice = f'<p class="notice">{escape(message)}</p>' if message else ""
+    body = f"""<h2>清理</h2>
+<p class="hint">勾选要删的条目，点「生成清单」；下一步会列出绝对路径，你确认后才真的删。</p>
+{notice}
+<form method="post" action="/do/clean-plan">
+<table><thead><tr><th>选</th><th>DOI / 文件夹</th><th>标题</th><th class="num">占用</th></tr></thead>
+<tbody>{rows or '<tr><td colspan="4" class="hint">本地库是空的。</td></tr>'}</tbody></table>
+<div class="toolbar" style="margin-top:12px"><button class="primary">生成清单</button>
+<span class="sub">这一步不会删除任何东西</span></div>
+</form>"""
+    return _shell("清理", "local", tab, body)
+
+
+def render_confirm(
+    items: Sequence[Mapping[str, Any]], rejected: Sequence[Mapping[str, str]], total_bytes: int
+) -> str:
+    listing = "".join(
+        f"<tr><td><code>{escape(str(item['path']))}</code></td>"
+        f'<td class="num">{human_bytes(int(item.get("bytes") or 0))}</td></tr>'
+        for item in items
+    )
+    refused = "".join(
+        f'<tr><td class="bad">已拒绝：<code>{escape(str(item.get("slug")))}</code></td>'
+        f'<td class="num">{escape(str(item.get("reason") or ""))}</td></tr>'
+        for item in rejected
+    )
+    hidden = "".join(
+        f'<input type="hidden" name="slugs" value="{escape(str(item["slug"]))}">' for item in items
+    )
+    body = f"""<h2>确认删除</h2>
+<p class="hint">下面这些目录将被永久删除（不可恢复，但可以重新抓取）。</p>
+<table><thead><tr><th>绝对路径</th><th class="num">占用</th></tr></thead>
+<tbody>{listing}{refused}</tbody></table>
+<p class="hint">合计 {len(list(items))} 项 · {human_bytes(total_bytes)}。</p>
+<form method="post" action="/do/clean" onsubmit="return confirm('确认永久删除这 {len(list(items))} 项？')">
+{hidden}<input type="hidden" name="confirm" value="DELETE">
+<div class="toolbar"><button class="primary">确认删除</button>
+<a href="/?tab=clean"><button type="button">取消</button></a></div>
+</form>"""
+    return _shell("确认删除", "cleanup", "clean", body)
+
+
+def redirect(target: str) -> str:
+    return f'<meta http-equiv="refresh" content="0;url={quote(target, safe="?=&/")}">'

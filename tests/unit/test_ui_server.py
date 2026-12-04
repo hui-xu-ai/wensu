@@ -87,6 +87,34 @@ def test_our_own_origin_is_accepted(server: ui.UiServer) -> None:
     assert status == 200
 
 
+def test_the_page_is_server_rendered(server: ui.UiServer) -> None:
+    """No JavaScript is required: the rows arrive in the HTML itself."""
+
+    status, body = _request(server, "/?tab=library")
+    assert status == 200
+    markup = body.decode()
+    assert "10.1234_demo.2026.001" in markup
+    assert 'action="/do/open-md"' in markup
+
+
+def test_the_cleanup_plan_page_asks_for_confirmation(server: ui.UiServer, home: Path) -> None:
+    status, body = _request(
+        server, "/do/clean-plan", method="POST", payload={"slugs": ["10.1234_demo.2026.001"]}
+    )
+    assert status == 200
+    markup = body.decode()
+    assert "/do/clean" in markup
+    assert 'name="confirm" value="DELETE"' in markup
+    assert (home / "pages" / "10.1234_demo.2026.001").is_dir()
+
+
+def test_form_actions_redirect_back_to_their_tab(server: ui.UiServer) -> None:
+    status, _ = _request(
+        server, "/do/clean", method="POST", payload={"slugs": [], "confirm": "DELETE"}
+    )
+    assert status == 200  # PowerShell-style clients follow the 303; urllib does too
+
+
 def test_status_reports_versions_and_library(server: ui.UiServer) -> None:
     status, body = _request(server, "/api/status")
     assert status == 200
