@@ -23,7 +23,7 @@ TABS: tuple[tuple[str, str], ...] = (
     ("overview", "概览"),
     ("library", "本地库"),
     ("tools", "工具"),
-    ("capture", "抓取与保存"),
+    ("capture", "设置"),
     ("clean", "清理"),
 )
 
@@ -297,22 +297,21 @@ def render_capture(
     )
     notice = '<p class="notice">已保存，下一次 page_read 生效。</p>' if saved else ""
     warn = f'<p class="hint bad">{escape("；".join(warnings))}</p>' if warnings else ""
-    body = f"""<h2>抓取与保存</h2>
-<p class="hint">只有一项真正接入抓取链路：抓图开关。它决定 <code>page_read</code> 是否带
-<code>assets</code>（要扩展的 debugger 权限）。开启后图片落到
-<code>pages/&lt;DOI&gt;/assets/</code>，Markdown 用本地路径。</p>
+    pages = escape(str(values.get("pagesRoot") or ""))
+    body = f"""<h2>设置</h2>
+<p class="hint">目前只有一项真正接入抓取链路：抓图开关。它决定 <code>page_read</code> 是否带
+<code>assets</code>（需要扩展的 debugger 权限）。</p>
 {notice}{warn}
 <form method="post" action="/do/capture">
 <div class="grid">
   <div class="card"><h3>抓图</h3><select name="figures">{options}</select>
-    <div class="sub">关闭时 md 只有远程 URL；开启时多花一次网络抓取，不额外计配额。</div></div>
-  <div class="card"><h3>文献目录</h3>
-    <div class="sub">{escape(str(values.get("libraryRoot") or ""))}</div>
-    <div class="sub">改目录要设 <code>SCHOLAR_SEARCH_HOME</code> 环境变量，页面里不改。</div></div>
+    <div class="sub">关闭时 md 只有远程 URL；开启时把图片存到 <code>pages/&lt;DOI&gt;/assets/</code>，
+    md 里用本地路径（不额外计配额）。</div></div>
 </div>
 <div class="toolbar" style="margin-top:14px"><button class="primary">保存</button></div>
-</form>"""
-    return _shell("抓取与保存", "settings", tab, body)
+</form>
+<p class="hint">文献目录：{pages}<br>要换目录请设 <code>SCHOLAR_SEARCH_HOME</code> 环境变量。</p>"""
+    return _shell("设置", "settings", tab, body)
 
 
 def render_clean(

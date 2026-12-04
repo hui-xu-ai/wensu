@@ -472,9 +472,11 @@ def _handler_class(home: Path | None, port_holder: dict[str, int]) -> type[BaseH
                 return
             if tab == "capture":
                 loaded = settings.load(base)
-                self._html(
-                    render.render_capture(loaded.settings.as_dict(), loaded.warnings, tab, saved)
-                )
+                values = dict(loaded.settings.as_dict())
+                # Show where the papers actually live: the switch is the only setting, but
+                # "where did it save" is still worth answering on the page.
+                values["pagesRoot"] = str(base / "pages")
+                self._html(render.render_capture(values, loaded.warnings, tab, saved))
                 return
             if tab == "clean":
                 self._html(
