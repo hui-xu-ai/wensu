@@ -222,6 +222,12 @@ def build_parser() -> argparse.ArgumentParser:
     page2md_cmd.add_argument("--query", default="", help="export only paragraphs matching this")
     page2md_cmd.add_argument("--slice", dest="window", default="", help="paragraph range, 12:30")
 
+    # One fixed local address for settings, the local library and cleanup, so the GUI
+    # does not depend on any agent client's UI (docs/architecture/gui-web.md).
+    ui_cmd = sub.add_parser("ui", help="serve the local settings and library page")
+    ui_cmd.add_argument("--port", type=int, default=None, help="listen port (default 19872)")
+    ui_cmd.add_argument("--no-open", action="store_true", help="do not open the browser")
+
     return parser
 
 
@@ -656,6 +662,11 @@ def main(argv: Sequence[str] | None = None) -> int:
             )
         )
         return 0
+
+    if args.command == "ui":
+        from .ui.server import serve_ui
+
+        return serve_ui(args.port, open_browser=not args.no_open)
 
     if args.command == "serve":
         from .bootstrap import build_service
