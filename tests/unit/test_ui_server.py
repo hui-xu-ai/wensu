@@ -118,3 +118,14 @@ def test_open_folder_opens_the_home_itself(home: Path, monkeypatch: pytest.Monke
     monkeypatch.setattr(ui.subprocess, "Popen", lambda argv: opened.append(" ".join(argv)))
     ui.open_folder(home / "pages", home)
     assert opened and opened[0].startswith("xdg-open ")
+
+
+def test_the_bookmark_token_survives_a_restart(home: Path) -> None:
+    first = ui.create_server(0, home=home, token="bookmark-token")
+    ui._write_state(first)
+    first.stop()
+    assert ui._stored_token() == "bookmark-token"
+
+
+def test_a_missing_state_file_yields_no_token(home: Path) -> None:
+    assert ui._stored_token() is None

@@ -253,10 +253,12 @@ class UiServer:
         return self
 
     def stop(self) -> None:
-        self.server.shutdown()
-        self.server.server_close()
-        if self._thread is not None:
+        # `shutdown()` waits for a `serve_forever` loop to notice; on a server that was
+        # bound but never started it would block forever, so only join when it ran.
+        if self._thread is not None and self._thread.is_alive():
+            self.server.shutdown()
             self._thread.join(timeout=5)
+        self.server.server_close()
 
 
 def _handler_class(
@@ -409,6 +411,13 @@ def create_server(
     return UiServer(server=httpd, token=chosen)
 
 
+def _stored_token() -> str | None:
+    """The token from a previous run, so a bookmark keeps working across restarts."""
+
+    stored = _read_json(_ui_state_path()).get("token")
+    return stored if isinstance(stored, str) and len(stored) >= 8 else None
+
+
 def _write_state(server: UiServer) -> None:
     directory = _state_dir()
     directory.mkdir(parents=True, exist_ok=True)
@@ -431,14 +440,18 @@ def _clear_state() -> None:
         return
 
 
-def serve_ui(port: int | None = None, *, open_browser: bool = True) -> int:
+def serve_ui(port: int | None = None, *, open_browser: bool = True, new_token: bool = False) -> int:
     """Run the UI until interrupted. Returns a process exit code."""
 
     requested = (
         port if port is not None else int(os.environ.get(ENV_PORT, DEFAULT_PORT) or DEFAULT_PORT)
     )
+    # A fresh token every run would break the one thing this page promises: a bookmark
+    # that opens it. The token is therefore stored with the rest of the runtime state and
+    # reused; `--new-token` rotates it on purpose.
+    token = None if new_token else _stored_token()
     try:
-        server = create_server(requested)
+        server = create_server(requested, token=token)
     except OSError as error:
         existing = _read_json(_ui_state_path())
         if existing.get("port") == requested and isinstance(existing.get("url"), str):
@@ -460,7 +473,7 @@ def serve_ui(port: int | None = None, *, open_browser: bool = True) -> int:
         )
     print(f"wensu ui: {server.url}")
     print(
-        f"           page: http://127.0.0.1:{server.port}/  （书签可用，token 由服务签发）",
+        f"           固定入口: http://127.0.0.1:{server.port}/?t={server.token}  （存成书签即可）",
         file=sys.stderr,
     )
     print("           Ctrl+C 结束；关闭页面不会影响 MCP 与命令行。", file=sys.stderr)
@@ -486,5 +499,6 @@ def main(argv: list[str] | None = None) -> int:
         "--port", type=int, default=None, help=f"listen port (default {DEFAULT_PORT})"
     )
     parser.add_argument("--no-open", action="store_true", help="do not open the browser")
+    parser.add_argument("--new-token", action="store_true", help="rotate the bookmark token")
     args = parser.parse_args(argv)
-    return serve_ui(args.port, open_browser=not args.no_open)
+    return serve_ui(args.port, open_browser=not args.no_open, new_token=args.new_token)
