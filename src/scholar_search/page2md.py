@@ -1067,6 +1067,56 @@ def _captionise_images(markdown: str, html: str) -> str:
     return "\n".join(out)
 
 
+# `_stem_of` strips punctuation, so the size marker arrives as `…g001550`, not `…-g001-550`.
+_SIZE_SUFFIX = re.compile(r"(g\d{3})\d{1,4}$")
+
+
+def _figure_key(url: str) -> str:
+    """Identity of a picture across its size variants (`…-g001-550.webp` == `…-g001.png`)."""
+
+    stem = _stem_of(url) or url
+    return _SIZE_SUFFIX.sub(r"\1", stem)
+
+
+def _drop_repeated_figures(markdown: str) -> str:
+    """Keep one entry per figure.
+
+    The section walk and the trailing `## Figures` block each describe the same picture
+    (one localised, one remote), so the same figure used to appear twice with the same
+    caption (measured 2026-12-04 on an MDPI capture: 9 caption lines for 4 figures).
+    Matching is by file-name stem, which survives the localisation step.
+    """
+
+    lines = markdown.splitlines()
+    out: list[str] = []
+    seen: set[str] = set()
+    index = 0
+    while index < len(lines):
+        match = _IMAGE_LINE.match(lines[index].strip())
+        if not match:
+            out.append(lines[index])
+            index += 1
+            continue
+        key = _figure_key(match.group("url"))
+        if key in seen:
+            index += 1
+            # Drop the caption line that belongs to the skipped image.
+            while index < len(lines) and not lines[index].strip():
+                index += 1
+            if index < len(lines) and lines[index].strip().startswith("*"):
+                index += 1
+            continue
+        seen.add(key)
+        out.append(lines[index])
+        index += 1
+    text = re.sub(r"\n{3,}", "\n\n", "\n".join(out))
+    # A "## Figures" heading left without pictures is noise once the duplicates are gone.
+    head, marker, tail = text.partition("## Figures")
+    if marker and "![" not in tail:
+        text = head.rstrip()
+    return text
+
+
 def _figure_block(figure: Any) -> str:
     """单个图容器 → `![caption](src)` 加一行可见的图注。位置由调用方决定。"""
 
@@ -2138,6 +2188,7 @@ def convert(
         markdown = _dedupe_images(markdown)
         # Every image gets the page's own caption under it; alt text alone is invisible.
         markdown = _captionise_images(markdown, html)
+        markdown = _drop_repeated_figures(markdown)
         markdown, links = _strip_links(markdown)
         info["links"] = len(links)
         if links:
