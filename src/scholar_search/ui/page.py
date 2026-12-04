@@ -89,6 +89,7 @@ footer { color: var(--muted); font-size: 12px; padding: 12px 24px; border-top: 1
     <button data-tab="overview" aria-current="true">概览</button>
     <button data-tab="library">本地库</button>
     <button data-tab="tools">工具</button>
+    <button data-tab="capture">抓取与保存</button>
     <button data-tab="clean">清理</button>
   </nav>
 
@@ -119,8 +120,52 @@ footer { color: var(--muted); font-size: 12px; padding: 12px 24px; border-top: 1
 
   <section data-tab="tools">
     <h2>工具</h2>
-    <p class="hint">开关要等实现下一步：现在先显示已经挂上的工具与各自的常驻成本。</p>
+    <p class="hint">关掉的工具不再注册给 agent，也就不再占用每次请求的前缀；命令行始终可用。</p>
+    <div class="toolbar">
+      <span class="sub" id="toolstats"></span>
+      <button class="act" id="tools-recommend">恢复推荐集合</button>
+      <button class="primary" id="tools-save">保存</button>
+    </div>
     <div id="tools"></div>
+    <p class="hint" id="tools-msg"></p>
+  </section>
+
+  <section data-tab="capture">
+    <h2>抓取与保存</h2>
+    <p class="hint">参数存进 <code>state/settings.json</code>，下一次抓取生效。</p>
+    <div class="grid">
+      <div class="card">
+        <h3>图片抓取</h3>
+        <select id="figures">
+          <option value="cdp">CDP（推荐，最全）</option>
+          <option value="mhtml">MHTML 兜底</option>
+          <option value="off">关闭（只转文字）</option>
+        </select>
+      </div>
+      <div class="card">
+        <h3>附加调试器</h3>
+        <label><input type="checkbox" id="cdpAttach"> CDP 抓图时挂调试器</label>
+        <div class="sub">验证页上会自动 detach</div>
+      </div>
+      <div class="card">
+        <h3>采集窗口 (ms)</h3>
+        <input type="number" id="settleMs" min="300" max="3000" step="100">
+        <div class="sub">有图没响应时，等这么久再采一次</div>
+      </div>
+      <div class="card">
+        <h3>保存位置</h3>
+        <input type="text" id="libraryRoot" placeholder="留空＝默认 pages 目录" style="min-width:0;width:100%">
+        <div class="sub" id="libraryRootNow"></div>
+      </div>
+      <div class="card">
+        <h3>保留历史</h3>
+        <label><input type="checkbox" id="keepHistory"> 同一 DOI 再抓时归档旧结果</label>
+      </div>
+    </div>
+    <div class="toolbar" style="margin-top:14px">
+      <button class="primary" id="capture-save">保存</button>
+      <span class="sub" id="capture-msg"></span>
+    </div>
   </section>
 
   <section data-tab="clean">
@@ -218,12 +263,88 @@ function showError(error) {
 loadStatus().catch(showError);
 loadLibrary().catch(showError);
 loadTools().catch(() => {});
+loadCapture().catch(() => {});
+
+let toolRows = [];
+let recommended = [];
+
+function renderTools() {
+  const enabled = toolRows.filter((tool) => tool.enabled);
+  const cost = enabled.reduce((sum, tool) => sum + tool.tokens, 0);
+  document.getElementById('toolstats').textContent = `已启用 ${enabled.length}/${toolRows.length} · 常驻 ≈${cost} tokens`;
+  document.getElementById('tools').innerHTML = `<table><thead><tr>
+      <th>开</th><th>工具</th><th>用途</th><th class="num">常驻≈tokens</th>
+    </tr></thead><tbody>${toolRows.map((tool, index) => `<tr>
+      <td><input type="checkbox" data-tool="${index}" ${tool.enabled ? 'checked' : ''} aria-label="启用 ${esc(tool.name)}"></td>
+      <td><code>${esc(tool.name)}</code></td>
+      <td>${esc(tool.purpose)}</td>
+      <td class="num">${tool.tokens}</td>
+    </tr>`).join('')}</tbody></table>`;
+}
+
 async function loadTools() {
   const data = await api('/api/tools');
-  document.getElementById('tools').innerHTML = `<table><thead><tr><th>工具</th><th>用途</th><th class="num">常驻≈tokens</th></tr></thead><tbody>
-    ${data.tools.map((t) => `<tr><td><code>${esc(t.name)}</code></td><td>${esc(t.purpose)}</td><td class="num">${t.tokens}</td></tr>`).join('')}
-  </tbody></table><p class="hint">合计 ${data.tools.reduce((n, t) => n + t.tokens, 0)} tokens（每次请求都要付，命中缓存时约十分之一）。</p>`;
+  toolRows = data.tools;
+  recommended = data.recommended;
+  renderTools();
+  if (data.warnings && data.warnings.length) document.getElementById('tools-msg').textContent = data.warnings.join('；');
 }
+
+document.addEventListener('change', (event) => {
+  const box = event.target.closest('[data-tool]');
+  if (!box) return;
+  toolRows[Number(box.dataset.tool)].enabled = box.checked;
+  renderTools();
+});
+
+document.getElementById('tools-recommend').addEventListener('click', () => {
+  for (const tool of toolRows) tool.enabled = recommended.includes(tool.name);
+  renderTools();
+});
+
+document.getElementById('tools-save').addEventListener('click', async () => {
+  const msg = document.getElementById('tools-msg');
+  msg.textContent = '保存中…';
+  try {
+    const result = await api('/api/settings', {
+      method: 'PUT',
+      body: JSON.stringify({ patch: { mcpTools: toolRows.filter((tool) => tool.enabled).map((tool) => tool.name) } }),
+    });
+    msg.textContent = result.warnings.length ? result.warnings.join('；') : (result.restartHint || '已保存');
+  } catch (error) {
+    msg.textContent = `保存失败：${error.message}`;
+  }
+});
+
+async function loadCapture() {
+  const data = await api('/api/settings');
+  const value = data.settings;
+  document.getElementById('figures').value = value.figures;
+  document.getElementById('cdpAttach').checked = Boolean(value.cdpAttach);
+  document.getElementById('settleMs').value = value.settleMs;
+  document.getElementById('libraryRoot').value = value.libraryRoot || '';
+  document.getElementById('keepHistory').checked = Boolean(value.keepHistory);
+  document.getElementById('libraryRootNow').textContent = value.libraryRoot ? '当前：自定义目录' : '当前：默认 pages 目录';
+  if (data.warnings.length) document.getElementById('capture-msg').textContent = data.warnings.join('；');
+}
+
+document.getElementById('capture-save').addEventListener('click', async () => {
+  const msg = document.getElementById('capture-msg');
+  msg.textContent = '保存中…';
+  const patch = {
+    figures: document.getElementById('figures').value,
+    cdpAttach: document.getElementById('cdpAttach').checked,
+    settleMs: Number(document.getElementById('settleMs').value) || 800,
+    libraryRoot: document.getElementById('libraryRoot').value.trim(),
+    keepHistory: document.getElementById('keepHistory').checked,
+  };
+  try {
+    const result = await api('/api/settings', { method: 'PUT', body: JSON.stringify({ patch }) });
+    msg.textContent = result.warnings.length ? result.warnings.join('；') : '已保存';
+  } catch (error) {
+    msg.textContent = `保存失败：${error.message}`;
+  }
+});
 </script>
 </body>
 </html>

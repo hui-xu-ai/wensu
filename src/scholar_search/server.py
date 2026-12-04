@@ -24,6 +24,7 @@ from .core.errors import (
 )
 from .core.export import record_from_payload
 from .core.service import ScholarService, normalise_doi
+from .settings import enabled_tool_names
 
 
 def _filters_payload(page: Any, query: SearchQuery) -> dict[str, Any] | None:
@@ -408,6 +409,12 @@ class StrictFastMCP(FastMCP):
 
     async def list_tools(self) -> list[Any]:
         tools = await super().list_tools()
+        # The whitelist is applied here, in the one place both `tools/list` and
+        # `call_tool` read from: a tool the user switched off disappears from the schema
+        # and stops being callable, so it also stops costing prefix tokens (0.18.0).
+        allowed = enabled_tool_names()
+        if allowed is not None:
+            tools = [tool for tool in tools if tool.name in allowed]
         for tool in tools:
             schema = tool.inputSchema
             if schema.get("type") == "object":
@@ -415,6 +422,12 @@ class StrictFastMCP(FastMCP):
         return tools
 
     async def call_tool(self, name: str, arguments: dict[str, Any]) -> Any:
+        # Hiding a tool in `list_tools` is not enough: this SDK resolves the handler from
+        # its own registry, so a caller that already knows the name (an older client, a
+        # cached schema) would still execute a tool the user switched off.
+        permitted = enabled_tool_names()
+        if permitted is not None and name not in permitted:
+            raise ValueError(f"tool '{name}' is switched off in settings.json (mcpTools)")
         tools = {tool.name: tool for tool in await self.list_tools()}
         tool = tools.get(name)
         if tool is not None:

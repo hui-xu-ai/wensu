@@ -28,7 +28,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Any
 
-from .. import __version__
+from .. import __version__, settings
 from ..core import doctor
 from ..core.config import HARD, app_home, browser_state_paths
 from .page import PAGE
@@ -348,13 +348,60 @@ def _handler_class(
                 )
                 return
             if path == "/api/tools":
+                loaded = settings.load()
+                enabled = set(loaded.settings.mcp_tools)
                 self._json(
                     HTTPStatus.OK,
                     {
                         "tools": [
-                            {"name": name, "purpose": purpose, "tokens": tokens}
+                            {
+                                "name": name,
+                                "purpose": purpose,
+                                "tokens": tokens,
+                                "enabled": name in enabled,
+                            }
                             for name, purpose, tokens in TOOL_COSTS
-                        ]
+                        ],
+                        "recommended": list(settings.RECOMMENDED_TOOLS),
+                        "warnings": loaded.warnings,
+                    },
+                )
+                return
+            if path == "/api/settings":
+                loaded = settings.load()
+                self._json(
+                    HTTPStatus.OK,
+                    {"settings": loaded.settings.as_dict(), "warnings": loaded.warnings},
+                )
+                return
+            self._error(HTTPStatus.NOT_FOUND, f"no such endpoint: {path}")
+
+        def do_PUT(self) -> None:
+            if not self._authorized():
+                return
+            path = self.path.split("?", 1)[0]
+            body = self._body()
+            if path == "/api/settings":
+                patch = body.get("patch")
+                if not isinstance(patch, dict):
+                    self._error(HTTPStatus.BAD_REQUEST, 'body must be {"patch": {...}}')
+                    return
+                try:
+                    loaded = settings.save(patch)
+                except OSError as error:
+                    self._error(
+                        HTTPStatus.INTERNAL_SERVER_ERROR, f"could not write settings: {error}"
+                    )
+                    return
+                self._json(
+                    HTTPStatus.OK,
+                    {
+                        "settings": loaded.settings.as_dict(),
+                        "warnings": loaded.warnings,
+                        # The MCP row reads the whitelist once at handshake, so the change is
+                        # on disk but not in the running server until it restarts.
+                        "restartRequired": True,
+                        "restartHint": "重启 DSH 里的 wensu 插件（或重启 DSH）后，工具开关才生效",
                     },
                 )
                 return

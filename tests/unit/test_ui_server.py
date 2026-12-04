@@ -129,3 +129,42 @@ def test_the_bookmark_token_survives_a_restart(home: Path) -> None:
 
 def test_a_missing_state_file_yields_no_token(home: Path) -> None:
     assert ui._stored_token() is None
+
+
+def test_settings_endpoint_round_trips(server: ui.UiServer) -> None:
+    status, body = _request(server, "/api/settings")
+    assert status == 200
+    assert json.loads(body)["settings"]["figures"] == "cdp"
+
+    request = urllib.request.Request(
+        f"http://127.0.0.1:{server.port}/api/settings",
+        data=json.dumps({"patch": {"figures": "off", "settleMs": 5000}}).encode(),
+        method="PUT",
+        headers={ui.TOKEN_HEADER: "test-token", "content-type": "application/json"},
+    )
+    with urllib.request.urlopen(request, timeout=5) as response:
+        payload = json.loads(response.read())
+    assert payload["settings"]["figures"] == "off"
+    assert payload["settings"]["settleMs"] == 3000  # clamped
+    assert payload["warnings"]
+    assert payload["restartRequired"] is True
+
+
+def test_tools_endpoint_reports_enabled_state(server: ui.UiServer) -> None:
+    status, body = _request(server, "/api/tools")
+    assert status == 200
+    tools = json.loads(body)["tools"]
+    assert all("enabled" in tool for tool in tools)
+    assert sum(tool["enabled"] for tool in tools) == 5  # the recommended set is the default
+
+
+def test_put_refuses_a_body_without_a_patch(server: ui.UiServer) -> None:
+    request = urllib.request.Request(
+        f"http://127.0.0.1:{server.port}/api/settings",
+        data=json.dumps({"figures": "off"}).encode(),
+        method="PUT",
+        headers={ui.TOKEN_HEADER: "test-token", "content-type": "application/json"},
+    )
+    with pytest.raises(urllib.error.HTTPError) as error:
+        urllib.request.urlopen(request, timeout=5)
+    assert error.value.code == 400
