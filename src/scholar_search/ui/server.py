@@ -66,6 +66,20 @@ def _ui_state_path() -> Path:
     return _state_dir() / "ui.json"
 
 
+_SELECTION: set[str] = set()
+
+
+def _selection() -> set[str]:
+    """Cleanup selection shared by the rendered pages.
+
+    The UI has no JavaScript, so "select all on this page" cannot live in the browser:
+    the server keeps the set between form submissions. It is per process and per user,
+    which is exactly the scope of a local single-user tool.
+    """
+
+    return _SELECTION
+
+
 def _log_path() -> Path:
     """Where request and page-error lines go. Overridable so a restricted home can
     still be diagnosed: `SCHOLAR_SEARCH_UI_LOG` may point at any writable file."""
@@ -389,7 +403,13 @@ def _handler_class(home: Path | None, port_holder: dict[str, int]) -> type[BaseH
             self._send(HTTPStatus.OK, markup.encode("utf-8"), "text/html; charset=utf-8")
 
         def _render(
-            self, tab: str, query: str = "", saved: bool = False, message: str = ""
+            self,
+            tab: str,
+            query: str = "",
+            saved: bool = False,
+            message: str = "",
+            page: int = 1,
+            size: int = 0,
         ) -> None:
             if tab == "library":
                 records = library_records(base)
@@ -404,7 +424,11 @@ def _handler_class(home: Path | None, port_holder: dict[str, int]) -> type[BaseH
                             for key in ("doi", "slug", "title", "year", "channel")
                         ).casefold()
                     ]
-                self._html(render.render_library(records, str(base / "pages"), tab, query))
+                self._html(
+                    render.render_library(
+                        records, str(base / "pages"), tab, query, page=page, size=size or 50
+                    )
+                )
                 return
             if tab == "tools":
                 loaded = settings.load(base)
@@ -426,7 +450,16 @@ def _handler_class(home: Path | None, port_holder: dict[str, int]) -> type[BaseH
                 )
                 return
             if tab == "clean":
-                self._html(render.render_clean(library_records(base), tab, message))
+                self._html(
+                    render.render_clean(
+                        library_records(base),
+                        _selection(),
+                        tab,
+                        message,
+                        page=page,
+                        size=size or 20,
+                    )
+                )
                 return
             self._html(render.render_overview(status_payload(base), "overview"))
 
@@ -436,7 +469,11 @@ def _handler_class(home: Path | None, port_holder: dict[str, int]) -> type[BaseH
             query = self._query()
             if path == "/" and not self.path.startswith("/api/"):
                 self._render(
-                    query.get("tab", "overview"), query.get("q", ""), query.get("saved") == "1"
+                    query.get("tab", "overview"),
+                    query.get("q", ""),
+                    query.get("saved") == "1",
+                    page=max(1, int(query.get("page", "1") or 1)),
+                    size=max(0, int(query.get("size", "0") or 0)),
                 )
                 return
             if not self._same_origin():
@@ -511,24 +548,41 @@ def _handler_class(home: Path | None, port_holder: dict[str, int]) -> type[BaseH
 
         # -- form posts (the page needs no JavaScript for these) --------
         def _form(self, path: str, body: dict[str, Any]) -> bool:
-            if path == "/do/open-md":
-                slug = str(body.get("slug") or "")
+            def chosen_slugs() -> list[str]:
+                raw = body.get("slugs")
+                values = raw if isinstance(raw, list) else ([raw] if raw else [])
+                return [str(value) for value in values]
+
+            if path in ("/do/open-md", "/do/open-folder", "/do/reveal"):
                 try:
-                    open_path((base / "pages" / slug / "md" / "page.md").resolve(), base)
+                    if path == "/do/open-md":
+                        target = (
+                            base / "pages" / str(body.get("slug") or "") / "md" / "page.md"
+                        ).resolve()
+                        open_path(target, base)
+                        what = f"用默认程序打开 {target}"
+                    else:
+                        raw = str(body.get("path") or "")
+                        target = Path(raw) if raw.strip() else base / "pages"
+                        open_folder(target, base)
+                        what = f"在资源管理器中打开 {target}"
                 except (PermissionError, FileNotFoundError, OSError) as error:
-                    self._render("library", "", message=f"打不开：{error}")
+                    self._html(
+                        render.render_notice(
+                            "打不开", str(error), "可以退回到「文件夹」按钮或手动打开上面的路径。"
+                        )
+                    )
                     return True
-                self._see_other("/?tab=library")
-                return True
-            if path == "/do/open-folder":
-                raw = str(body.get("path") or "")
-                target = Path(raw) if raw.strip() else base / "pages"
-                try:
-                    open_folder(target, base)
-                except (PermissionError, FileNotFoundError, OSError) as error:
-                    self._render("library", "", message=f"打不开：{error}")
-                    return True
-                self._see_other("/?tab=library")
+                # Say what was asked for: a window that never appears would otherwise be
+                # indistinguishable from a button that did nothing at all.
+                self._html(
+                    render.render_notice(
+                        "已发送打开请求",
+                        f"已请求{what}",
+                        "如果没有看到窗口：这个服务进程可能没有桌面权限——请在你自己的终端里"
+                        "重新运行 wensu ui，再点一次。",
+                    )
+                )
                 return True
             if path == "/do/tools":
                 chosen = body.get("tools")
@@ -558,11 +612,46 @@ def _handler_class(home: Path | None, port_holder: dict[str, int]) -> type[BaseH
                     return True
                 self._see_other("/?tab=capture&saved=1")
                 return True
+            if path == "/do/clean-select":
+                action = str(body.get("action") or "")
+                page = max(1, int(str(body.get("page") or "1")))
+                size = max(1, int(str(body.get("size") or "20")))
+                chosen = _selection()
+                chosen.clear()
+                chosen.update(slug for slug in chosen_slugs() if slug)
+                if action == "select-page":
+                    window = library_records(base)[(page - 1) * size : page * size]
+                    chosen.update(str(record.get("slug") or "") for record in window)
+                elif action == "select-all":
+                    chosen.update(str(record.get("slug") or "") for record in library_records(base))
+                elif action == "plan":
+                    return self._show_plan(sorted(chosen))
+                self._see_other(f"/?tab=clean&page={page}&size={size}")
+                return True
             if path == "/do/clean-plan":
-                chosen = body.get("slugs")
-                slugs = chosen if isinstance(chosen, list) else ([chosen] if chosen else [])
-                planned = library.plan([str(slug) for slug in slugs], base)
-                markup = render.render_confirm(
+                chosen = _selection()
+                if not chosen:
+                    chosen.update(chosen_slugs())
+                return self._show_plan(sorted(chosen))
+            if path == "/do/clean":
+                chosen = _selection()
+                chosen.update(chosen_slugs())
+                try:
+                    result = library.remove(sorted(chosen), str(body.get("confirm") or ""), base)
+                except PermissionError as error:
+                    self._html(
+                        render.render_notice("删除被拒绝", str(error), "刷新清理页重新选择。")
+                    )
+                    return True
+                _selection().clear()
+                self._see_other(f"/?tab=clean&removed={len(result['removed'])}")
+                return True
+            return False
+
+        def _show_plan(self, slugs: list[str]) -> bool:
+            planned = library.plan(slugs, base)
+            self._html(
+                render.render_confirm(
                     [
                         {"slug": item.slug, "path": str(item.path), "bytes": item.bytes}
                         for item in planned.items
@@ -570,20 +659,8 @@ def _handler_class(home: Path | None, port_holder: dict[str, int]) -> type[BaseH
                     [{"slug": slug, "reason": reason} for slug, reason in planned.rejected],
                     planned.bytes,
                 )
-                self._html(markup)
-                return True
-            if path == "/do/clean":
-                chosen = body.get("slugs")
-                slugs = chosen if isinstance(chosen, list) else ([chosen] if chosen else [])
-                confirm = str(body.get("confirm") or "")
-                try:
-                    result = library.remove([str(slug) for slug in slugs], confirm, base)
-                except PermissionError as error:
-                    self._render("clean", "", message=f"删除被拒绝：{error}")
-                    return True
-                self._see_other(f"/?tab=clean&removed={len(result['removed'])}")
-                return True
-            return False
+            )
+            return True
 
         def do_POST(self) -> None:
             path = self.path.split("?", 1)[0]

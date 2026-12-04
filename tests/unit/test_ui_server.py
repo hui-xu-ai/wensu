@@ -115,6 +115,35 @@ def test_form_actions_redirect_back_to_their_tab(server: ui.UiServer) -> None:
     assert status == 200  # PowerShell-style clients follow the 303; urllib does too
 
 
+def test_clean_all_then_plan_shows_the_confirm_page(server: ui.UiServer, home: Path) -> None:
+    """No JavaScript: selection lives on the server, "全选所有" is a form button."""
+
+    status, _ = _request(
+        server,
+        "/do/clean-select",
+        method="POST",
+        payload={"action": "select-all", "page": 1, "size": 20},
+    )
+    assert status == 200  # 303 followed by urllib
+    status, body = _request(
+        server, "/do/clean-select", method="POST", payload={"action": "plan", "page": 1, "size": 20}
+    )
+    assert status == 200
+    markup = body.decode()
+    assert "确认删除" in markup
+    assert 'name="confirm" value="DELETE"' in markup
+    assert (home / "pages" / "10.1234_demo.2026.001").is_dir()  # planning never deletes
+
+
+def test_the_open_actions_say_what_they_asked_for(
+    server: ui.UiServer, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(ui, "open_folder", lambda target, home: None)
+    status, body = _request(server, "/do/reveal", method="POST", payload={"path": ""})
+    assert status == 200
+    assert "已发送打开请求" in body.decode()
+
+
 def test_status_reports_versions_and_library(server: ui.UiServer) -> None:
     status, body = _request(server, "/api/status")
     assert status == 200

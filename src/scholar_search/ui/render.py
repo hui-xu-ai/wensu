@@ -139,11 +139,42 @@ def render_overview(status: Mapping[str, Any], tab: str = "overview") -> str:
     return _shell("概览", f"CLI {status.get('cli')}", tab, "".join(body))
 
 
+def _pager(page: int, pages: int, total: int, base_query: str, size: int) -> str:
+    """Prev/next links plus the page-size control, all plain links and forms."""
+
+    def link(target: int) -> str:
+        return f'<a href="/?{base_query}&amp;page={target}&amp;size={size}">'
+
+    pieces = [f'<span class="sub">{total} 条 · 第 {page}/{max(1, pages)} 页</span>']
+    if page > 1:
+        pieces.append(f"{link(page - 1)}上一页</a>")
+    if page < pages:
+        pieces.append(f"{link(page + 1)}下一页</a>")
+    sizes = "".join(
+        f'<option value="{option}"{" selected" if option == size else ""}>{option} 条/页</option>'
+        for option in (20, 50, 100)
+    )
+    pieces.append(
+        f'<form class="inline" method="get" action="/"><input type="hidden" name="tab" value="{base_query.split("=")[1]}">'
+        f'<select name="size" onchange="this.form.submit()">{sizes}</select></form>'
+    )
+    return '<div class="toolbar">' + " ".join(pieces) + "</div>"
+
+
 def render_library(
-    records: Sequence[Mapping[str, Any]], root: str, tab: str = "library", query: str = ""
+    records: Sequence[Mapping[str, Any]],
+    root: str,
+    tab: str = "library",
+    query: str = "",
+    page: int = 1,
+    size: int = 50,
 ) -> str:
+    total = len(records)
+    pages = max(1, (total + size - 1) // size)
+    page = min(max(1, page), pages)
+    window = records[(page - 1) * size : page * size]
     rows = []
-    for record in records:
+    for record in window:
         slug = escape(str(record.get("slug") or ""))
         doi = escape(str(record.get("doi") or record.get("slug") or ""))
         title = escape(str(record.get("title") or "（无标题）"))
@@ -162,24 +193,25 @@ def render_library(
             f'<td class="num">{record.get("figures")}</td>'
             f"<td>{escape(str(record.get('capturedAt') or '')[:16].replace('T', ' '))}</td>"
             f"<td>{open_md} "
-            f'<form class="inline" method="post" action="/do/open-folder">'
+            f'<form class="inline" method="post" action="/do/reveal">'
             f'<input type="hidden" name="path" value="{escape(str(record.get("path") or ""))}">'
             f"<button>文件夹</button></form></td></tr>"
         )
-    total = sum(int(record.get("bytes") or 0) for record in records)
     head = [
         "<h2>本地库</h2>",
-        '<p class="hint">一个 DOI 一个文件夹，<code>/</code> 已替换为 <code>_</code>。文件由系统默认程序打开。</p>',
+        '<p class="hint">一个 DOI 一个文件夹，<code>/</code> 已替换为 <code>_</code>。</p>',
         '<div class="toolbar">',
-        f'<form method="get" action="/"><input type="hidden" name="tab" value="library">'
+        f'<form class="inline" method="get" action="/"><input type="hidden" name="tab" value="library">'
         f'<input type="search" name="q" value="{escape(query)}" placeholder="搜索 DOI / 标题 / 年份 / 渠道"> '
         f"<button>搜索</button></form>",
-        '<form class="inline" method="post" action="/do/open-folder">'
+        '<form class="inline" method="post" action="/do/reveal">'
         '<input type="hidden" name="path" value=""><button>打开文献文件夹</button></form>',
-        f'<span class="sub">{len(records)} 篇 · {human_bytes(total)}</span>',
         "</div>",
+        _pager(
+            page, pages, total, "tab=library" + (f"&amp;q={quote(query)}" if query else ""), size
+        ),
     ]
-    if not records:
+    if not rows:
         head.append('<p class="hint">没有匹配的条目。</p>')
         return _shell("本地库", root, tab, "".join(head))
     table = (
@@ -188,9 +220,7 @@ def render_library(
         + "".join(rows)
         + "</tbody></table>"
     )
-    return _shell(
-        "本地库", f"共 {len(records)} 篇 · {human_bytes(total)}", tab, "".join(head) + table
-    )
+    return _shell("本地库", f"共 {total} 篇", tab, "".join(head) + table)
 
 
 def render_tools(
@@ -276,25 +306,40 @@ def render_capture(
 
 def render_clean(
     records: Sequence[Mapping[str, Any]],
+    selected: set[str],
     tab: str = "clean",
     message: str = "",
+    page: int = 1,
+    size: int = 20,
 ) -> str:
+    total = len(records)
+    pages = max(1, (total + size - 1) // size)
+    page = min(max(1, page), pages)
+    window = records[(page - 1) * size : page * size]
     rows = "".join(
-        f'<tr><td><input type="checkbox" name="slugs" value="{escape(str(record.get("slug") or ""))}"></td>'
+        f'<tr><td><input type="checkbox" name="slugs" value="{escape(str(record.get("slug") or ""))}"'
+        f"{' checked' if str(record.get('slug')) in selected else ''}></td>"
         f"<td><code>{escape(str(record.get('doi') or record.get('slug') or ''))}</code></td>"
         f"<td>{escape(str(record.get('title') or '（无标题）'))}</td>"
         f'<td class="num">{human_bytes(int(record.get("bytes") or 0))}</td></tr>'
-        for record in records
+        for record in window
     )
     notice = f'<p class="notice">{escape(message)}</p>' if message else ""
+    chosen = f"已选 {len(selected)} 篇"
     body = f"""<h2>清理</h2>
-<p class="hint">勾选要删的条目，点「生成清单」；下一步会列出绝对路径，你确认后才真的删。</p>
+<p class="hint">勾选要删的条目（可全选本页或全部），点「删除选中」后先看清单，再确认。</p>
 {notice}
-<form method="post" action="/do/clean-plan">
+<form method="post" action="/do/clean-select">
+<input type="hidden" name="page" value="{page}"><input type="hidden" name="size" value="{size}">
 <table><thead><tr><th>选</th><th>DOI / 文件夹</th><th>标题</th><th class="num">占用</th></tr></thead>
 <tbody>{rows or '<tr><td colspan="4" class="hint">本地库是空的。</td></tr>'}</tbody></table>
-<div class="toolbar" style="margin-top:12px"><button class="primary">生成清单</button>
-<span class="sub">这一步不会删除任何东西</span></div>
+{_pager(page, pages, total, "tab=clean", size)}
+<div class="toolbar" style="margin-top:12px">
+<button name="action" value="select-page">全选本页</button>
+<button name="action" value="select-all">全选所有（{total}）</button>
+<button name="action" value="clear">清空选择</button>
+<button name="action" value="plan" class="primary">删除选中（{chosen}）</button>
+</div>
 </form>"""
     return _shell("清理", "local", tab, body)
 
@@ -320,12 +365,22 @@ def render_confirm(
 <table><thead><tr><th>绝对路径</th><th class="num">占用</th></tr></thead>
 <tbody>{listing}{refused}</tbody></table>
 <p class="hint">合计 {len(list(items))} 项 · {human_bytes(total_bytes)}。</p>
-<form method="post" action="/do/clean" onsubmit="return confirm('确认永久删除这 {len(list(items))} 项？')">
+<form method="post" action="/do/clean">
 {hidden}<input type="hidden" name="confirm" value="DELETE">
-<div class="toolbar"><button class="primary">确认删除</button>
+<div class="toolbar"><button class="primary">确认删除 {len(list(items))} 项</button>
 <a href="/?tab=clean"><button type="button">取消</button></a></div>
 </form>"""
     return _shell("确认删除", "cleanup", "clean", body)
+
+
+def render_notice(title: str, message: str, hint: str = "") -> str:
+    """Feedback page for an action whose OS effect cannot be seen from the browser."""
+
+    body = f'<h2>{escape(title)}</h2><p class="notice">{escape(message)}</p>'
+    if hint:
+        body += f'<p class="hint">{escape(hint)}</p>'
+    body += '<div class="toolbar"><a href="/?tab=library"><button type="button">返回本地库</button></a></div>'
+    return _shell(title, "", "library", body)
 
 
 def redirect(target: str) -> str:
