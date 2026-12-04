@@ -23,6 +23,7 @@ import subprocess
 import sys
 import threading
 import webbrowser
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from http import HTTPStatus
@@ -35,7 +36,7 @@ from .. import __version__, library, settings
 from ..core import doctor
 from ..core.config import HARD, app_home, browser_state_paths
 from . import markdown as markdown_mod
-from . import render
+from . import render, snapshot
 
 DEFAULT_PORT = 19872
 ENV_PORT = "SCHOLAR_SEARCH_UI_PORT"
@@ -428,6 +429,7 @@ def _handler_class(home: Path | None, port_holder: dict[str, int]) -> type[BaseH
             size: int = 0,
             opened: str = "",
             failed: str = "",
+            confirm_items: Sequence[Mapping[str, Any]] = (),
         ) -> None:
             if tab == "library":
                 records = library_records(base)
@@ -483,7 +485,7 @@ def _handler_class(home: Path | None, port_holder: dict[str, int]) -> type[BaseH
                         message,
                         page=page,
                         size=size or 20,
-                        duplicates=library.duplicates(base),
+                        confirm_items=confirm_items,
                     )
                 )
                 return
@@ -561,6 +563,23 @@ def _handler_class(home: Path | None, port_holder: dict[str, int]) -> type[BaseH
                 self._html(render.render_notice("找不到文章", f"没有这个目录：{slug}"))
                 return
             markdown_file = folder / "md" / "page.md"
+            if len(parts) >= 3 and parts[2] == "snapshot":
+                capture = folder / "page.mhtml"
+                if not capture.is_file():
+                    self._html(
+                        render.render_notice("没有网页快照", f"这篇没有 page.mhtml：{capture}")
+                    )
+                    return
+                page = snapshot.render(capture)
+                if not page:
+                    self._html(
+                        render.render_notice(
+                            "快照无法解析", f"这个 mhtml 里没有可展示的 HTML 部分：{capture}"
+                        )
+                    )
+                    return
+                self._send(HTTPStatus.OK, page.encode("utf-8"), "text/html; charset=utf-8")
+                return
             if len(parts) >= 3 and parts[2] == "asset":
                 name = "/".join(parts[3:])
                 asset = (folder / "md" / "assets" / name).resolve()
@@ -711,34 +730,19 @@ def _handler_class(home: Path | None, port_holder: dict[str, int]) -> type[BaseH
                     if not chosen:
                         self._render("clean", message="先勾选要删除的条目，或用「全选所有」")
                         return True
-                    return self._show_plan(sorted(chosen))
+                    planned = library.plan(sorted(chosen), base)
+                    # Same page, one button more: the toolbar turns into 确认 / 取消.
+                    self._render(
+                        "clean",
+                        page=page,
+                        size=size,
+                        confirm_items=[
+                            {"slug": item.slug, "path": str(item.path), "bytes": item.bytes}
+                            for item in planned.items
+                        ],
+                    )
+                    return True
                 self._see_other(f"/?tab=clean&page={page}&size={size}")
-                return True
-            if path == "/do/dedupe-plan":
-                found = library.duplicates(base)
-                if not found:
-                    self._render("clean", message="没有需要清理的重复副本")
-                    return True
-                self._html(
-                    render.render_confirm(
-                        found,
-                        [],
-                        sum(int(item["bytes"]) for item in found),
-                        action="/do/dedupe",
-                        heading="确认清理重复副本",
-                        note="只删除 md/ 目录里那份与 page.mhtml 字节完全相同的副本。",
-                    )
-                )
-                return True
-            if path == "/do/dedupe":
-                try:
-                    result = library.dedupe(str(body.get("confirm") or ""), base)
-                except PermissionError as error:
-                    self._html(
-                        render.render_notice("清理被拒绝", str(error), "刷新清理页重新操作。")
-                    )
-                    return True
-                self._see_other(f"/?tab=clean&deduped={len(result['removed'])}")
                 return True
             if path == "/do/clean-plan":
                 chosen = _selection()

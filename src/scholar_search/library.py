@@ -11,7 +11,6 @@ rule cannot drift between them.
 
 from __future__ import annotations
 
-import hashlib
 import re
 import shutil
 from collections.abc import Sequence
@@ -132,71 +131,4 @@ def remove(slugs: Sequence[str], confirm: str, home: Path | None = None) -> dict
         "failed": failed,
         "rejected": [{"slug": slug, "reason": reason} for slug, reason in planned.rejected],
         "bytes": sum(entry["bytes"] for entry in removed),
-    }
-
-
-def duplicates(home: Path | None = None) -> list[dict[str, Any]]:
-    """Copies of a capture that already exists one level up.
-
-    Until 2026-12-04 `page2md` copied the capture it read into its own output folder, so
-    every article on disk carried the same MHTML twice (`page.mhtml` and `md/page.mhtml`).
-    The copy is gone for new conversions; this finds the old ones. Only byte-identical
-    pairs are reported, because anything else is not a duplicate.
-    """
-
-    root = pages_root(home)
-    if not root.is_dir():
-        return []
-    found: list[dict[str, Any]] = []
-    for folder in sorted(entry for entry in root.iterdir() if entry.is_dir()):
-        original = folder / "page.mhtml"
-        copy = folder / "md" / "page.mhtml"
-        if not original.is_file() or not copy.is_file():
-            continue
-        try:
-            if original.stat().st_size != copy.stat().st_size:
-                continue
-            if (
-                hashlib.sha256(original.read_bytes()).digest()
-                != hashlib.sha256(copy.read_bytes()).digest()
-            ):
-                continue
-        except OSError:
-            continue
-        found.append(
-            {
-                "slug": folder.name,
-                "path": str(copy),
-                "keep": str(original),
-                "bytes": copy.stat().st_size,
-            }
-        )
-    return found
-
-
-def dedupe(confirm: str, home: Path | None = None) -> dict[str, Any]:
-    """Remove the duplicates `duplicates()` proves identical. `confirm` must be `DELETE`."""
-
-    if confirm != CONFIRMATION:
-        raise PermissionError(f"confirmation required: send confirm: {CONFIRMATION!r}")
-    removed: list[dict[str, Any]] = []
-    failed: list[dict[str, str]] = []
-    for entry in duplicates(home):
-        try:
-            Path(str(entry["path"])).unlink()
-        except OSError as error:
-            failed.append({"slug": str(entry["slug"]), "reason": str(error)})
-            continue
-        removed.append(entry)
-    AuditLog().write(
-        "library_deduped",
-        removed=[entry["slug"] for entry in removed],
-        failed=[entry["slug"] for entry in failed],
-        bytes=sum(int(entry["bytes"]) for entry in removed),
-        paths=[entry["path"] for entry in removed],
-    )
-    return {
-        "removed": removed,
-        "failed": failed,
-        "bytes": sum(int(entry["bytes"]) for entry in removed),
     }

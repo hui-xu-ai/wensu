@@ -60,6 +60,10 @@ form.inline { display:inline; }
 .toolbar { display:flex; gap:10px; align-items:center; flex-wrap:wrap; margin-bottom:8px; }
 input[type="search"] { padding:7px 10px; border:1px solid var(--line); border-radius:8px; background:var(--bg); color:var(--fg); font:inherit; }
 .notice { border:1px solid var(--line); background:var(--card); border-radius:8px; padding:10px 12px; margin:0 0 14px; }
+.doc { font-size:16.5px; line-height:1.75; max-width:78ch; }
+.doc h2 { font-size:20px; margin:22px 0 8px; }
+.doc h3 { font-size:17px; margin:18px 0 6px; }
+.doc p { margin:10px 0; }
 .doc pre.code { overflow:auto; padding:10px; border-radius:8px; background:var(--card); }
 .doc img { max-width:100%; height:auto; }
 .doc blockquote { margin:8px 0; padding:4px 12px; border-left:3px solid var(--line); color:var(--muted); }
@@ -325,7 +329,7 @@ def render_clean(
     message: str = "",
     page: int = 1,
     size: int = 20,
-    duplicates: Sequence[Mapping[str, Any]] = (),
+    confirm_items: Sequence[Mapping[str, Any]] = (),
 ) -> str:
     total = len(records)
     pages = max(1, (total + size - 1) // size)
@@ -340,36 +344,55 @@ def render_clean(
         for record in window
     )
     notice = f'<p class="notice">{escape(message)}</p>' if message else ""
-    chosen = f"已选 {len(selected)} 篇"
     # Which slugs this page shows: the server can then tell "unchecked here" from
     # "selected on another page" when a form comes back without JavaScript.
     page_hidden = "".join(
         f'<input type="hidden" name="page_slugs" value="{escape(str(record.get("slug") or ""))}">'
         for record in window
     )
+    if confirm_items:
+        # Same page, one button more: the click turns "删除选中" into "确认 / 取消" instead of
+        # sending the user to another screen.
+        paths = "".join(
+            f"<tr><td><code>{escape(str(item['path']))}</code></td>"
+            f'<td class="num">{human_bytes(int(item.get("bytes") or 0))}</td></tr>'
+            for item in confirm_items
+        )
+        hidden = "".join(
+            f'<input type="hidden" name="slugs" value="{escape(str(item["slug"]))}">'
+            for item in confirm_items
+        )
+        total_bytes = sum(int(item.get("bytes") or 0) for item in confirm_items)
+        toolbar = f"""<form method="post" action="/do/clean">
+{hidden}<input type="hidden" name="confirm" value="DELETE">
+<div class="toolbar" style="margin-bottom:10px">
+<button class="primary">确认删除 {len(list(confirm_items))} 项（{human_bytes(total_bytes)}）</button>
+</div></form>
+<div class="toolbar" style="margin-bottom:10px"><a href="/?tab=clean"><button type="button">取消</button></a></div>"""
+        listing = (
+            '<table><thead><tr><th>将删除的绝对路径</th><th class="num">占用</th></tr></thead>'
+            f"<tbody>{paths}</tbody></table>"
+        )
+    else:
+        toolbar = f"""<div class="toolbar" style="margin-bottom:10px">
+<button name="action" value="select-page">全选本页</button>
+<button name="action" value="select-all">全选所有（{total}）</button>
+<button name="action" value="clear">清空选择</button>
+<button name="action" value="plan" class="primary">删除选中（已选 {len(selected)} 篇）</button>
+</div>"""
+        listing = ""
     body = f"""<h2>清理</h2>
-<p class="hint">勾选要删的条目（可全选本页或全部），点「删除选中」后先看清单，再确认。</p>
+<p class="hint">勾选要删的条目（可全选本页或全部），点「删除选中」后按钮会变成确认/取消，确认才真的删。</p>
 {notice}
 {_pager(page, pages, total, "tab=clean", size)}
 <form method="post" action="/do/clean-select">
 <input type="hidden" name="page" value="{page}"><input type="hidden" name="size" value="{size}">
 {page_hidden}
-<div class="toolbar" style="margin-bottom:10px">
-<button name="action" value="select-page">全选本页</button>
-<button name="action" value="select-all">全选所有（{total}）</button>
-<button name="action" value="clear">清空选择</button>
-<button name="action" value="plan" class="primary">删除选中（{chosen}）</button>
-</div>
+{toolbar}
 <table><thead><tr><th>选</th><th>DOI / 文件夹</th><th>标题</th><th class="num">占用</th></tr></thead>
 <tbody>{rows or '<tr><td colspan="4" class="hint">本地库是空的。</td></tr>'}</tbody></table>
 </form>
-<h3 style="margin:22px 0 4px; font-size:14px">重复文件</h3>
-<p class="hint">同一篇的 <code>page.mhtml</code> 之前会在 <code>md/</code> 里再存一份（字节相同）。清理只删 <code>md/</code> 里的副本，正本保留。</p>
-<div class="toolbar">
-<form method="post" action="/do/dedupe-plan">
-<button class="act">清理副本（{len(list(duplicates))} 个 · {human_bytes(sum(int(item.get("bytes") or 0) for item in duplicates))}）</button>
-</form>
-</div>"""
+{listing}"""
     return _shell("清理", "local", tab, body)
 
 
@@ -422,8 +445,13 @@ def render_document(
     ]
     if has_mhtml:
         actions.append(
+            f'<a class="inline" href="/doc/{quote(slug, safe="")}/snapshot" target="_blank">'
+            f'<button type="button">看网页快照</button></a>'
+        )
+        actions.append(
             f'<form class="inline" method="post" action="/do/open-mhtml">'
-            f'<input type="hidden" name="slug" value="{escape(slug)}"><button>打开 mhtml</button></form>'
+            f'<input type="hidden" name="slug" value="{escape(slug)}">'
+            f"<button>用系统程序开 mhtml</button></form>"
         )
     actions.append(
         f'<form class="inline" method="post" action="/do/reveal">'
