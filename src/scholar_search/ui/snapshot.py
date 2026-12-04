@@ -30,7 +30,22 @@ def _parts(source: Path) -> tuple[str, dict[str, tuple[bytes, str]]]:
         location = (part.get("Content-Location") or "").strip()
         content_id = (part.get("Content-ID") or "").strip().strip("<>")
         if kind == "text/html" and not html:
-            html = part.get_content()
+            # The capture usually carries no charset on the HTML part (measured
+            # 2026-12-04: `get_content_charset()` is None), so `get_content()` decodes it as
+            # latin-1 and every non-ASCII character becomes mojibake on the page. The bytes
+            # are UTF-8, so prefer that and fall back to what the part declares.
+            raw_html = part.get_payload(decode=True)
+            if isinstance(raw_html, bytes):
+                for encoding in ("utf-8", part.get_content_charset() or "", "latin-1"):
+                    if not encoding:
+                        continue
+                    try:
+                        html = raw_html.decode(encoding)
+                        break
+                    except UnicodeDecodeError:
+                        continue
+            else:
+                html = part.get_content()
             continue
         payload = part.get_payload(decode=True)
         if not isinstance(payload, bytes):

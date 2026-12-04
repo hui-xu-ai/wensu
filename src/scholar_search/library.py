@@ -11,10 +11,12 @@ rule cannot drift between them.
 
 from __future__ import annotations
 
+import json
 import re
 import shutil
 from collections.abc import Sequence
 from dataclasses import dataclass, field
+from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
@@ -132,3 +134,107 @@ def remove(slugs: Sequence[str], confirm: str, home: Path | None = None) -> dict
         "rejected": [{"slug": slug, "reason": reason} for slug, reason in planned.rejected],
         "bytes": sum(entry["bytes"] for entry in removed),
     }
+
+
+MAX_RECORDS = 2000
+DOI_IN_TEXT = re.compile(r"10\.\d{4,9}/[^\s,;\"')\]]+")
+
+
+def _read_json(path: Path) -> dict[str, Any]:
+    try:
+        payload = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+    return payload if isinstance(payload, dict) else {}
+
+
+def _human_title(meta: dict[str, Any]) -> str:
+    title = meta.get("title") or meta.get("name") or ""
+    return title.strip() if isinstance(title, str) else ""
+
+
+def records(home: Path | None = None) -> list[dict[str, Any]]:
+    """One record per `pages/<slug>` directory, newest first.
+
+    Shared by the local UI and by `search`'s local-first answer, so both agree on what
+    the library contains.
+    """
+
+    root = pages_root(home)
+    if not root.is_dir():
+        return []
+    found: list[dict[str, Any]] = []
+    directories = sorted(
+        (entry for entry in root.iterdir() if entry.is_dir() and not entry.name.startswith(".")),
+        key=lambda entry: entry.name,
+    )
+    for directory in directories[:MAX_RECORDS]:
+        meta = _read_json(directory / "meta.json") or _read_json(directory / "md" / "meta.json")
+        doi = meta.get("doi")
+        slug = directory.name
+        figures_dir = directory / "assets"
+        figures = 0
+        if figures_dir.is_dir():
+            figures = sum(
+                1 for entry in figures_dir.iterdir() if entry.is_file() and entry.suffix != ".json"
+            )
+        try:
+            captured = datetime.fromtimestamp(directory.stat().st_mtime, timezone.utc)
+        except OSError:
+            captured = None
+        found.append(
+            {
+                "slug": slug,
+                "doi": doi if isinstance(doi, str) else (slug if slug.startswith("10.") else ""),
+                "title": _human_title(meta),
+                "year": meta.get("year") or meta.get("publication_year") or "",
+                "channel": meta.get("channel") or "",
+                "bytes": _directory_bytes(directory),
+                "figures": figures,
+                "hasMd": (directory / "md" / "page.md").is_file(),
+                "hasMhtml": (directory / "page.mhtml").is_file(),
+                "capturedAt": captured.isoformat() if captured else "",
+                "path": str(directory),
+            }
+        )
+    found.sort(key=lambda record: str(record["capturedAt"]), reverse=True)
+    return found
+
+
+def _normalise_doi(text: str) -> str:
+    return text.strip().rstrip(".,;)").lower().replace("/", "_")
+
+
+def match(query: str, home: Path | None = None, limit: int = 20) -> list[dict[str, Any]]:
+    """Local records the query already names.
+
+    Two decidable cases, nothing fuzzy: a DOI that appears verbatim in the query, or a
+    title fragment (≥ 12 characters) contained in a stored title. Anything else is left to
+    the channel — guessing would answer the wrong paper without spending a request, which
+    is worse than spending one.
+    """
+
+    records_here = records(home)
+    if not records_here:
+        return []
+    by_slug = {record["slug"]: record for record in records_here}
+    hits: list[dict[str, Any]] = []
+    seen: set[str] = set()
+    for raw in DOI_IN_TEXT.findall(query):
+        record = by_slug.get(_normalise_doi(raw))
+        if record is not None and record["slug"] not in seen:
+            seen.add(record["slug"])
+            hits.append(record)
+    if hits:
+        return hits[:limit]
+    needle = " ".join(query.split()).strip().casefold()
+    if len(needle) < 12:
+        return []
+    for record in records_here:
+        title = str(record["title"]).casefold()
+        if title and needle in title and record["slug"] not in seen:
+            seen.add(record["slug"])
+            hits.append(record)
+            if len(hits) >= limit:
+                break
+    return hits

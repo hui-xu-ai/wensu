@@ -9,7 +9,7 @@ from typing import Annotated, Any, Literal
 from mcp.server.fastmcp import FastMCP
 from pydantic import Field
 
-from . import __version__
+from . import __version__, library
 from .core.contracts import MAX_LIMIT, MAX_PAGE, MIN_PAGE, Record, SearchQuery
 from .core.errors import (
     ActionError,
@@ -358,6 +358,35 @@ def _payload(
     return payload
 
 
+def _local_records(query: str) -> list[dict[str, Any]]:
+    """Stored records this query already names, in the shape `search` returns.
+
+    Zero quota and zero network: `library.match` answers only when the query carries a DOI
+    the library holds, or a title fragment of at least 12 characters contained in a stored
+    title. `md` and `path` are included so the caller can open the page directly.
+    """
+
+    hits = library.match(query)
+    return [
+        {
+            "slug": record["slug"],
+            "doi": record["doi"],
+            "title": record["title"],
+            "year": record["year"],
+            "channel": "local",
+            "source": "local",
+            "hasMd": record["hasMd"],
+            "hasMhtml": record["hasMhtml"],
+            "figures": record["figures"],
+            "path": record["path"],
+            "md": str(Path(record["path"]) / "md" / "page.md") if record["hasMd"] else "",
+            "capturedAt": record["capturedAt"],
+            "quota_charged": 0,
+        }
+        for record in hits
+    ]
+
+
 def _quota(service: ScholarService) -> int | None:
     # Brief: this runs twice per search, and the full payload is mostly constants.
     value = service.status(brief=True).get("quota_remaining")
@@ -520,8 +549,14 @@ def build_server(service: ScholarService) -> FastMCP:
             ),
         ] = None,
         count_only: bool = False,
+        force_network: bool = False,
     ) -> dict[str, Any]:
         """Search a channel for bibliographic records. Read-only.
+
+        **The local library is consulted first.** A query that names a DOI already under
+        `pages/`, or a title fragment that matches a stored one, is answered from disk with
+        `source: "local"` and costs no quota. Pass `force_network: true` to go to the site
+        anyway. Local records carry `path` and `md` so the page can be opened directly.
 
         channel: "cnki" (default; Chinese literature, Chinese queries) or
         "webofscience" (English literature; also accepts a Web of Science expression
@@ -609,6 +644,25 @@ def build_server(service: ScholarService) -> FastMCP:
         # The explicit names win; the older ones remain as aliases.
         effective_site_sort = site_sort if site_sort is not None else sort
         effective_local_sort = local_sort if local_sort is not None else sort_by
+
+        # Local first: a DOI or title this library already holds is answered from disk and
+        # costs nothing. `force_network` keeps the old behaviour available.
+        if not force_network:
+            local_hits = _local_records(query)
+            if local_hits:
+                return {
+                    "source": "local",
+                    "channel": "local",
+                    "total": len(local_hits),
+                    "returned": len(local_hits),
+                    "quota_charged": 0,
+                    "quota_remaining": _quota(service),
+                    "note": (
+                        "Answered from the local library; no site request was made. "
+                        "Pass force_network: true to search the channel instead."
+                    ),
+                    "records": local_hits,
+                }
 
         before = _quota(service)
         # Both entry points validate before anything is spent: a typo in `fields` is

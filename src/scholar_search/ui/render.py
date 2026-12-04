@@ -16,7 +16,6 @@ from __future__ import annotations
 
 from collections.abc import Iterable, Mapping, Sequence
 from html import escape
-from pathlib import Path
 from typing import Any
 from urllib.parse import quote
 
@@ -147,11 +146,7 @@ def render_overview(status: Mapping[str, Any], tab: str = "overview") -> str:
             "ok" if status.get("writable") else "bad",
         ),
         "</div>",
-        '<div class="toolbar" style="margin-top:16px">',
-        '<form class="inline" method="post" action="/do/open-folder">'
-        '<input type="hidden" name="path" value=""><button class="primary">打开文献文件夹</button></form>',
-        f'<span class="sub">{escape(str(library.get("root") or ""))}</span>',
-        "</div>",
+        f'<p class="hint">文献目录：{escape(str(library.get("root") or ""))}</p>',
     ]
     return _shell("概览", f"CLI {status.get('cli')}", tab, "".join(body))
 
@@ -231,8 +226,6 @@ def render_library(
         f'<form class="inline" method="get" action="/"><input type="hidden" name="tab" value="library">'
         f'<input type="search" name="q" value="{escape(query)}" placeholder="搜索 DOI / 标题 / 年份 / 渠道"> '
         f"<button>搜索</button></form>",
-        '<form class="inline" method="post" action="/do/reveal">'
-        '<input type="hidden" name="path" value=""><button>打开文献文件夹</button></form>',
         "</div>",
         _pager(
             page, pages, total, "tab=library" + (f"&amp;q={quote(query)}" if query else ""), size
@@ -323,8 +316,9 @@ def render_capture(
     <input type="text" name="libraryRoot" style="width:100%" value="{escape(str(values.get("libraryRoot") or ""))}"
            placeholder="留空＝默认 pages 目录">
     <div class="sub">当前：{escape(str(values.get("libraryRoot") or "默认 pages 目录"))}</div></div>
-  <div class="card"><h3>保留历史</h3>
-    <label><input type="checkbox" name="keepHistory" value="1"{checked_history}> 同一 DOI 再抓时归档旧结果</label></div>
+  <div class="card"><h3>重复抓取时保留旧版本</h3>
+    <label><input type="checkbox" name="keepHistory" value="1"{checked_history}> 把上一次的 md/ 结果移到 history/，不覆盖</label>
+    <div class="sub">只管"再抓一次"那一刻；与"先查本地库"无关——后者是检索时先看本地有没有。</div></div>
 </div>
 <div class="toolbar" style="margin-top:14px"><button class="primary">保存</button></div>
 </form>"""
@@ -455,30 +449,16 @@ def render_document(
     truncated: bool,
     has_mhtml: bool,
 ) -> str:
-    actions = [
-        f'<form class="inline" method="post" action="/do/open-md">'
-        f'<input type="hidden" name="slug" value="{escape(slug)}"><button>用默认程序打开</button></form>',
-    ]
+    # Only actions proven to work without a desktop session are offered: the snapshot is
+    # rendered in the browser by this server (opening md/mhtml/folders through the OS was
+    # tested and did nothing, so those buttons are gone).
+    actions = []
     if has_mhtml:
         actions.append(
             f'<a class="inline" href="/doc/{quote(slug, safe="")}/snapshot" target="_blank">'
             f'<button type="button">看网页快照</button></a>'
         )
-        actions.append(
-            f'<form class="inline" method="post" action="/do/open-mhtml">'
-            f'<input type="hidden" name="slug" value="{escape(slug)}">'
-            f"<button>用系统程序开 mhtml</button></form>"
-        )
-    actions.append(
-        f'<form class="inline" method="post" action="/do/reveal">'
-        f'<input type="hidden" name="path" value="{escape(str(Path(source).parent.parent))}">'
-        f"<button>打开文件夹</button></form>"
-    )
-    note = (
-        '<p class="notice">内容很长，只显示前 40 万字符；完整内容用「用默认程序打开」。</p>'
-        if truncated
-        else ""
-    )
+    note = '<p class="notice">内容很长，只显示前 40 万字符。</p>' if truncated else ""
     body = f"""<h2>{escape(title)}</h2>
 <p class="hint">{escape(source)}</p>
 <div class="toolbar">

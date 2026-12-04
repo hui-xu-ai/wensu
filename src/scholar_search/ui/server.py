@@ -214,48 +214,9 @@ def _dir_bytes(path: Path) -> int:
 
 
 def library_records(home: Path | None = None) -> list[dict[str, Any]]:
-    """One record per `pages/<slug>` directory, newest first."""
+    """One record per `pages/<slug>` directory, newest first (shared with `search`)."""
 
-    root = (home or app_home()) / "pages"
-    if not root.is_dir():
-        return []
-    records: list[dict[str, Any]] = []
-    # `.probe` and friends are diagnostic folders, not the user's library.
-    directories = sorted(
-        (entry for entry in root.iterdir() if entry.is_dir() and not entry.name.startswith(".")),
-        key=lambda p: p.name,
-    )
-    for directory in directories[:MAX_LIBRARY_RECORDS]:
-        meta = _read_json(directory / "meta.json") or _read_json(directory / "md" / "meta.json")
-        doi = meta.get("doi")
-        slug = directory.name
-        figures_dir = directory / "assets"
-        figures = 0
-        if figures_dir.is_dir():
-            figures = sum(
-                1 for entry in figures_dir.iterdir() if entry.is_file() and entry.suffix != ".json"
-            )
-        try:
-            captured = datetime.fromtimestamp(directory.stat().st_mtime, timezone.utc)
-        except OSError:
-            captured = None
-        records.append(
-            {
-                "slug": slug,
-                "doi": doi if isinstance(doi, str) else (slug if slug.startswith("10.") else ""),
-                "title": _human_title(meta),
-                "year": meta.get("year") or meta.get("publication_year") or "",
-                "channel": meta.get("channel") or "",
-                "bytes": _dir_bytes(directory),
-                "figures": figures,
-                "hasMd": (directory / "md" / "page.md").is_file(),
-                "hasMhtml": (directory / "page.mhtml").is_file(),
-                "capturedAt": captured.isoformat() if captured else "",
-                "path": str(directory),
-            }
-        )
-    records.sort(key=lambda record: str(record["capturedAt"]), reverse=True)
-    return records
+    return library.records(home)
 
 
 def status_payload(home: Path | None = None) -> dict[str, Any]:
