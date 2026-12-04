@@ -28,7 +28,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Any
 
-from .. import __version__, settings
+from .. import __version__, library, settings
 from ..core import doctor
 from ..core.config import HARD, app_home, browser_state_paths
 from .page import PAGE
@@ -412,6 +412,33 @@ def _handler_class(
                 return
             path = self.path.split("?", 1)[0]
             body = self._body()
+            if path == "/api/clean/plan":
+                slugs = body.get("slugs")
+                if not isinstance(slugs, list) or not all(isinstance(item, str) for item in slugs):
+                    self._error(HTTPStatus.BAD_REQUEST, 'body must be {"slugs": ["<slug>", ...]}')
+                    return
+                self._json(HTTPStatus.OK, library.plan(slugs, base).as_dict())
+                return
+            if path == "/api/clean":
+                slugs = body.get("slugs")
+                confirm = body.get("confirm")
+                if not isinstance(slugs, list) or not all(isinstance(item, str) for item in slugs):
+                    self._error(
+                        HTTPStatus.BAD_REQUEST, 'body must be {"slugs": [...], "confirm": "DELETE"}'
+                    )
+                    return
+                try:
+                    result = library.remove(
+                        slugs, confirm if isinstance(confirm, str) else "", base
+                    )
+                except PermissionError as error:
+                    self._error(HTTPStatus.FORBIDDEN, str(error))
+                    return
+                except OSError as error:
+                    self._error(HTTPStatus.INTERNAL_SERVER_ERROR, f"cleanup failed: {error}")
+                    return
+                self._json(HTTPStatus.OK, result)
+                return
             if path == "/api/open-folder":
                 raw = body.get("path")
                 target = Path(raw) if isinstance(raw, str) and raw.strip() else base / "pages"

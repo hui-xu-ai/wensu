@@ -170,8 +170,15 @@ footer { color: var(--muted); font-size: 12px; padding: 12px 24px; border-top: 1
 
   <section data-tab="clean">
     <h2>清理</h2>
-    <p class="hint">按 DOI 删除本地结果。删除前会列出绝对路径，并要求输入 DELETE 确认。</p>
-    <p class="empty">下一步实现。</p>
+    <p class="hint">按 DOI 删除本地结果。删除前先出清单（含绝对路径），要输入 <code>DELETE</code> 才会真的删。</p>
+    <div class="toolbar">
+      <button class="act" id="clean-plan">生成清单</button>
+      <input type="text" id="clean-confirm" placeholder="输入 DELETE 确认" aria-label="确认删除">
+      <button class="primary" id="clean-run">执行清理</button>
+      <span class="sub" id="clean-msg"></span>
+    </div>
+    <div id="clean-pick"></div>
+    <div id="clean-preview"></div>
   </section>
 </main>
 <footer>只监听 127.0.0.1；关闭本页不影响命令行与 MCP。</footer>
@@ -232,6 +239,7 @@ async function loadLibrary() {
   const data = await api('/api/library');
   cached = data.records;
   renderLibrary();
+  renderCleanPick();
 }
 
 document.addEventListener('click', async (event) => {
@@ -328,8 +336,7 @@ async function loadCapture() {
   if (data.warnings.length) document.getElementById('capture-msg').textContent = data.warnings.join('；');
 }
 
-document.getElementById('capture-save').addEventListener('click', async () => {
-  const msg = document.getElementById('capture-msg');
+document.getElementById('capture-save').addEventListener('click', async () => {  const msg = document.getElementById('capture-msg');
   msg.textContent = '保存中…';
   const patch = {
     figures: document.getElementById('figures').value,
@@ -345,6 +352,55 @@ document.getElementById('capture-save').addEventListener('click', async () => {
     msg.textContent = `保存失败：${error.message}`;
   }
 });
+document.getElementById('clean-plan').addEventListener('click', async () => {
+  const msg = document.getElementById('clean-msg');
+  const picked = [...document.querySelectorAll('[data-pick]:checked')].map((box) => box.dataset.pick);
+  if (!picked.length) { msg.textContent = '先勾选要删的条目'; return; }
+  msg.textContent = '生成清单…';
+  try {
+    const plan = await api('/api/clean/plan', { method: 'POST', body: JSON.stringify({ slugs: picked }) });
+    document.getElementById('clean-preview').innerHTML = `<table><thead><tr>
+        <th>将删除</th><th class="num">占用</th></tr></thead><tbody>
+        ${plan.items.map((item) => `<tr><td><code>${esc(item.path)}</code></td><td class="num">${bytes(item.bytes)}</td></tr>`).join('')}
+        ${plan.rejected.map((item) => `<tr><td class="bad">已拒绝：<code>${esc(item.slug)}</code></td><td class="num">${esc(item.reason)}</td></tr>`).join('')}
+      </tbody></table><p class="hint">合计 ${plan.count} 项 · ${bytes(plan.bytes)}。不可恢复，但可以重新抓取。</p>`;
+    msg.textContent = '';
+  } catch (error) {
+    msg.textContent = `生成失败：${error.message}`;
+  }
+});
+
+document.getElementById('clean-run').addEventListener('click', async () => {
+  const msg = document.getElementById('clean-msg');
+  const picked = [...document.querySelectorAll('[data-pick]:checked')].map((box) => box.dataset.pick);
+  const confirm = document.getElementById('clean-confirm').value.trim();
+  if (!picked.length) { msg.textContent = '先勾选要删的条目'; return; }
+  if (confirm !== 'DELETE') { msg.textContent = '确认框里要原样输入 DELETE'; return; }
+  msg.textContent = '删除中…';
+  try {
+    const result = await api('/api/clean', { method: 'POST', body: JSON.stringify({ slugs: picked, confirm }) });
+    msg.textContent = `已删 ${result.removed.length} 项 · ${bytes(result.bytes)}`
+      + (result.failed.length ? ` · 失败 ${result.failed.length} 项` : '');
+    document.getElementById('clean-preview').innerHTML = '';
+    document.getElementById('clean-confirm').value = '';
+    await loadLibrary();
+    renderCleanPick();
+  } catch (error) {
+    msg.textContent = `删除失败：${error.message}`;
+  }
+});
+
+function renderCleanPick() {
+  document.getElementById('clean-pick').innerHTML = cached.length
+    ? `<table><thead><tr><th>选</th><th>DOI / 文件夹</th><th>标题</th><th class="num">占用</th></tr></thead><tbody>
+        ${cached.map((row) => `<tr>
+          <td><input type="checkbox" data-pick="${esc(row.slug)}" aria-label="选择 ${esc(row.slug)}"></td>
+          <td><code>${esc(row.doi || row.slug)}</code></td>
+          <td>${esc(row.title || '（无标题）')}</td>
+          <td class="num">${bytes(row.bytes)}</td>
+        </tr>`).join('')}</tbody></table>`
+    : '<p class="empty">本地库是空的。</p>';
+}
 </script>
 </body>
 </html>

@@ -168,3 +168,41 @@ def test_put_refuses_a_body_without_a_patch(server: ui.UiServer) -> None:
     with pytest.raises(urllib.error.HTTPError) as error:
         urllib.request.urlopen(request, timeout=5)
     assert error.value.code == 400
+
+
+def _post(server: ui.UiServer, path: str, payload: dict[str, object]) -> tuple[int, bytes]:
+    request = urllib.request.Request(
+        f"http://127.0.0.1:{server.port}{path}",
+        data=json.dumps(payload).encode(),
+        method="POST",
+        headers={ui.TOKEN_HEADER: "test-token", "content-type": "application/json"},
+    )
+    try:
+        with urllib.request.urlopen(request, timeout=5) as response:
+            return int(response.status), response.read()
+    except urllib.error.HTTPError as error:
+        return int(error.code), error.read()
+
+
+def test_clean_plan_reports_paths_without_deleting(server: ui.UiServer, home: Path) -> None:
+    status, body = _post(server, "/api/clean/plan", {"slugs": ["10.1234_demo.2026.001"]})
+    assert status == 200
+    plan = json.loads(body)
+    assert plan["count"] == 1
+    assert Path(plan["items"][0]["path"]).is_absolute()
+    assert (home / "pages" / "10.1234_demo.2026.001").is_dir()
+
+
+def test_clean_without_the_confirmation_string_is_refused(server: ui.UiServer, home: Path) -> None:
+    status, _ = _post(server, "/api/clean", {"slugs": ["10.1234_demo.2026.001"], "confirm": "yes"})
+    assert status == 403
+    assert (home / "pages" / "10.1234_demo.2026.001").is_dir()
+
+
+def test_clean_deletes_after_confirmation(server: ui.UiServer, home: Path) -> None:
+    status, body = _post(
+        server, "/api/clean", {"slugs": ["10.1234_demo.2026.001"], "confirm": "DELETE"}
+    )
+    assert status == 200
+    assert json.loads(body)["removed"][0]["slug"] == "10.1234_demo.2026.001"
+    assert not (home / "pages" / "10.1234_demo.2026.001").exists()
