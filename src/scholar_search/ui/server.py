@@ -1020,11 +1020,10 @@ def serve_ui(port: int | None = None, *, open_browser: bool = True) -> int:
         print(
             "wensu ui: 警告——当前 Python 进程对 "
             f"{_pages_dir()} 没有写权限，删除文献、保存设置都会失败。\n"
-            "          目录权限本身是正常的，通常是安全软件拦了 python.exe。\n"
-            "          把下面两项加进安全软件的白名单/信任区即可：\n"
-            f"            程序：{sys.executable}\n"
-            f"            目录：{app_home()}\n"
-            f"          或改用到可写的库目录：set SCHOLAR_SEARCH_HOME=D:\\\\wensu-data",
+            "          目录权限本身没问题：本机实测 cmd / PowerShell / node 都能写同一目录，\n"
+            f"          只有这个解释器不行——{sys.executable}\n"
+            "          换一个装了 wensu 的解释器即可（实测 D:\\Python\\Python314\\python.exe 正常），\n"
+            "          或双击项目里的「启动文溯设置页.cmd」，它优先用系统 Python。",
             file=sys.stderr,
         )
     print(f"wensu ui: 打开 {server.url}  （可存成书签，地址固定）")
