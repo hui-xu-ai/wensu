@@ -929,6 +929,7 @@ _GENERIC_ALT = re.compile(
 )
 _CAPTION_CHROME = re.compile(r"open in figure viewer|powerpoint|download", re.IGNORECASE)
 _IMAGE_LINE = re.compile(r"^!\[(?P<alt>[^\]]*)\]\((?P<url>[^)\s]+)")
+_IMAGE_TARGET = re.compile(r"!\[[^\]]*\]\(([^)\s]+)")
 
 
 def _clean_caption(text: str) -> str:
@@ -938,22 +939,55 @@ def _clean_caption(text: str) -> str:
 
 
 def _caption_text(container: Any) -> str:
-    """The caption the page itself gives, or "" when there is nothing readable."""
+    """The caption the page itself gives, or "" when there is nothing readable.
+
+    Candidates are scored rather than taken in document order, because publishers label
+    figures in wildly different places: MDPI puts the whole caption in the `alt`
+    attribute, Wiley in `div.figure__caption`, ACS in `figcaption`. A bare identifier
+    ("Sensors 26 01303 g001") must lose to a real sentence (measured 2026-12-04).
+    """
 
     try:
-        nodes = container.xpath('.//*[contains(@class, "caption") or self::figcaption]')
+        nodes = container.xpath(
+            './/figcaption | .//*[contains(@class, "caption")]'
+            ' | .//*[contains(@class, "description")] | .//*[contains(@class, "legend")]'
+        )
     except AttributeError:
         return ""
+    candidates: list[str] = []
     for node in nodes:
-        caption = _clean_caption(_text(node))
-        if len(caption) > 3 and not _GENERIC_ALT.match(caption):
-            return caption
+        candidates.append(_clean_caption(_text(node)))
     for image in container.xpath(".//img"):
         for attribute in ("alt", "title"):
-            caption = _clean_caption(image.get(attribute) or "")
-            if len(caption) > 12 and not _GENERIC_ALT.match(caption):
-                return caption
-    return ""
+            candidates.append(_clean_caption(image.get(attribute) or ""))
+
+    best, best_score = "", 0
+    for candidate in candidates:
+        score = _caption_score(candidate)
+        if score > best_score:
+            best, best_score = candidate, score
+    return best
+
+
+_LABEL_START = re.compile(r"^(?:figure|fig\.?|scheme|table|chart|graph)\s*\d", re.IGNORECASE)
+_LOOKS_LIKE_ID = re.compile(
+    r"\b[gf]\d{3}\b|^[\w.-]+-f\d+$|^[\w ]{0,30}\b[gf]\d{3}\b", re.IGNORECASE
+)
+
+
+def _caption_score(caption: str) -> int:
+    if len(caption) < 6 or _GENERIC_ALT.match(caption):
+        return 0
+    score = 0
+    if _LABEL_START.match(caption):
+        score += 3
+    if len(caption) >= 40:
+        score += 2
+    if _LOOKS_LIKE_ID.search(caption):
+        score -= 4
+    if caption.lower().startswith(("download", "open in", "view ")):
+        score -= 4
+    return max(0, score)
 
 
 def _image_captions(html: str) -> dict[str, str]:
@@ -1002,6 +1036,7 @@ def _captionise_images(markdown: str, html: str) -> str:
         return markdown
     lines = markdown.splitlines()
     out: list[str] = []
+    used: set[str] = set()
     for index, line in enumerate(lines):
         match = _IMAGE_LINE.match(line.strip())
         if not match:
@@ -1016,14 +1051,17 @@ def _captionise_images(markdown: str, html: str) -> str:
             line = f"![{caption}]({url})"
         out.append(line)
         # A caption line that is already there (from `_figure_block`, or a previous run)
-        # must not be added a second time.
+        # must not be added a second time; the same holds for a publisher that repeats one
+        # figure as several images (MDPI serves a desktop and a mobile variant).
         following = ""
         for candidate in lines[index + 1 :]:
             if candidate.strip():
                 following = candidate.strip()
                 break
-        if following.startswith(f"*{caption}"):
+        if following.startswith(f"*{caption}") or caption in used:
+            used.add(caption)
             continue
+        used.add(caption)
         out.append("")
         out.append(f"*{caption}*")
     return "\n".join(out)
@@ -1048,7 +1086,13 @@ def _figure_block(figure: Any) -> str:
     return f"![{caption}]({source})\n\n*{caption}*"
 
 
-def _figure_markdown(html: str, limit: int = 40) -> str:
+def _image_urls(markdown: str) -> frozenset[str]:
+    """Every image target already written, so a figure is not listed twice."""
+
+    return frozenset(match.strip() for match in _IMAGE_TARGET.findall(markdown or ""))
+
+
+def _figure_markdown(html: str, limit: int = 40, skip: frozenset[str] = frozenset()) -> str:
     """兜底：**不在任何 section 里**的图（表头/版面图），统一收到文末。
 
     Wiley 的图不是 `<figure>`，而是 `<div id="…-fig-0001" class="figure">`；只认 `<figure>`
@@ -1269,7 +1313,8 @@ def _extract_body(html: str) -> tuple[str | None, dict[str, object]]:
 
     figures = ""
     try:
-        figures = _figure_markdown(html)
+        # Figures the body already shows inline are not listed again at the end.
+        figures = _figure_markdown(html, skip=_image_urls(body))
     except Exception as error:
         info["figures_error"] = f"{type(error).__name__}: {error}"
     if figures:
