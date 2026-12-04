@@ -138,6 +138,14 @@ def render_overview(status: Mapping[str, Any], tab: str = "overview") -> str:
             f"{library.get('count')} 篇",
             f"占用 {human_bytes(int(library.get('bytes') or 0))}",
         ),
+        _card(
+            "写权限",
+            "可删除" if status.get("writable") else "只读",
+            "删除与保存能落盘"
+            if status.get("writable")
+            else "删除与保存会失败：请在你自己的终端里运行 wensu ui",
+            "ok" if status.get("writable") else "bad",
+        ),
         "</div>",
         '<div class="toolbar" style="margin-top:16px">',
         '<form class="inline" method="post" action="/do/open-folder">'
@@ -331,6 +339,7 @@ def render_clean(
     page: int = 1,
     size: int = 20,
     confirm_items: Sequence[Mapping[str, Any]] = (),
+    writable: bool = True,
 ) -> str:
     total = len(records)
     pages = max(1, (total + size - 1) // size)
@@ -345,6 +354,11 @@ def render_clean(
         for record in window
     )
     notice = f'<p class="notice">{escape(message)}</p>' if message else ""
+    if not writable:
+        notice += (
+            '<p class="notice bad">当前进程对文献目录没有写权限，删除一定会失败。'
+            "请在你自己的终端窗口里运行 wensu ui，再刷新本页。</p>"
+        )
     # Which slugs this page shows: the server can then tell "unchecked here" from
     # "selected on another page" when a form comes back without JavaScript.
     page_hidden = "".join(

@@ -21,6 +21,7 @@ import json
 import os
 import subprocess
 import sys
+import tempfile
 import threading
 import webbrowser
 from collections.abc import Mapping, Sequence
@@ -119,11 +120,24 @@ def writable_home(home: Path | None = None) -> bool:
 
 
 def _log_path() -> Path:
-    """Where request and page-error lines go. Overridable so a restricted home can
-    still be diagnosed: `SCHOLAR_SEARCH_UI_LOG` may point at any writable file."""
+    """Where request and page-error lines go.
+
+    `SCHOLAR_SEARCH_UI_LOG` overrides it; otherwise `state/ui.log`, and a read-only home
+    falls back to the system temp folder. Without a log, "the button did nothing" has no
+    evidence to look at.
+    """
 
     override = os.environ.get("SCHOLAR_SEARCH_UI_LOG")
-    return Path(override).expanduser() if override else _state_dir() / "ui.log"
+    if override:
+        return Path(override).expanduser()
+    default = _state_dir() / "ui.log"
+    try:
+        default.parent.mkdir(parents=True, exist_ok=True)
+        with default.open("a", encoding="utf-8"):
+            pass
+    except OSError:
+        return Path(tempfile.gettempdir()) / "wensu-ui.log"
+    return default
 
 
 def _read_json(path: Path) -> dict[str, Any]:
@@ -266,6 +280,9 @@ def status_payload(home: Path | None = None) -> dict[str, Any]:
             "root": str(base / "pages"),
         },
         "home": str(base),
+        # The page says out loud whether this process can delete: a cleanup that cannot
+        # write is a permission fact, not a click that failed.
+        "writable": writable_home(base),
     }
 
 
@@ -508,6 +525,7 @@ def _handler_class(home: Path | None, port_holder: dict[str, int]) -> type[BaseH
                         page=page,
                         size=size or 20,
                         confirm_items=confirm_items,
+                        writable=writable_home(base),
                     )
                 )
                 return
