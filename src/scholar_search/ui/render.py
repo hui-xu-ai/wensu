@@ -291,34 +291,24 @@ def render_capture(
     options = "".join(
         f'<option value="{value}"{" selected" if value == figures else ""}>{label}</option>'
         for value, label in (
-            ("cdp", "CDP（推荐，最全）"),
-            ("mhtml", "MHTML 兜底"),
-            ("off", "关闭（只转文字）"),
+            ("cdp", "开启（CDP，图片存进 assets/）"),
+            ("off", "关闭（md 里只留远程链接）"),
         )
     )
-    notice = '<p class="notice">已保存，下次抓取生效。</p>' if saved else ""
+    notice = '<p class="notice">已保存，下一次 page_read 生效。</p>' if saved else ""
     warn = f'<p class="hint bad">{escape("；".join(warnings))}</p>' if warnings else ""
-    checked_attach = " checked" if values.get("cdpAttach") else ""
-    checked_history = " checked" if values.get("keepHistory") else ""
     body = f"""<h2>抓取与保存</h2>
-<p class="hint">参数存进 <code>state/settings.json</code>，下一次抓取生效。</p>
+<p class="hint">只有一项真正接入抓取链路：抓图开关。它决定 <code>page_read</code> 是否带
+<code>assets</code>（要扩展的 debugger 权限）。开启后图片落到
+<code>pages/&lt;DOI&gt;/assets/</code>，Markdown 用本地路径。</p>
 {notice}{warn}
 <form method="post" action="/do/capture">
 <div class="grid">
-  <div class="card"><h3>图片抓取</h3><select name="figures">{options}</select></div>
-  <div class="card"><h3>附加调试器</h3>
-    <label><input type="checkbox" name="cdpAttach" value="1"{checked_attach}> CDP 抓图时挂调试器</label>
-    <div class="sub">验证页上会自动 detach</div></div>
-  <div class="card"><h3>采集窗口 (ms)</h3>
-    <input type="number" name="settleMs" min="300" max="3000" step="100" value="{int(values.get("settleMs") or 800)}">
-    <div class="sub">有图没响应时，等这么久再采一次</div></div>
-  <div class="card"><h3>保存位置</h3>
-    <input type="text" name="libraryRoot" style="width:100%" value="{escape(str(values.get("libraryRoot") or ""))}"
-           placeholder="留空＝默认 pages 目录">
-    <div class="sub">当前：{escape(str(values.get("libraryRoot") or "默认 pages 目录"))}</div></div>
-  <div class="card"><h3>重复抓取时保留旧版本</h3>
-    <label><input type="checkbox" name="keepHistory" value="1"{checked_history}> 把上一次的 md/ 结果移到 history/，不覆盖</label>
-    <div class="sub">只管"再抓一次"那一刻；与"先查本地库"无关——后者是检索时先看本地有没有。</div></div>
+  <div class="card"><h3>抓图</h3><select name="figures">{options}</select>
+    <div class="sub">关闭时 md 只有远程 URL；开启时多花一次网络抓取，不额外计配额。</div></div>
+  <div class="card"><h3>文献目录</h3>
+    <div class="sub">{escape(str(values.get("libraryRoot") or ""))}</div>
+    <div class="sub">改目录要设 <code>SCHOLAR_SEARCH_HOME</code> 环境变量，页面里不改。</div></div>
 </div>
 <div class="toolbar" style="margin-top:14px"><button class="primary">保存</button></div>
 </form>"""

@@ -9,7 +9,7 @@ from typing import Annotated, Any, Literal
 from mcp.server.fastmcp import FastMCP
 from pydantic import Field
 
-from . import __version__, library
+from . import __version__, library, settings
 from .core.contracts import MAX_LIMIT, MAX_PAGE, MIN_PAGE, Record, SearchQuery
 from .core.errors import (
     ActionError,
@@ -356,6 +356,18 @@ def _payload(
         payload["retryable"] = False
         payload["requires"] = "external_state_change"
     return payload
+
+
+def _assets_enabled(requested: bool | None) -> bool:
+    """Should this read capture figures?
+
+    `None` (the default) follows the setting the local page stores, so the GUI switch is
+    the one place that decides it; an explicit True/False from the caller still wins.
+    """
+
+    if requested is not None:
+        return requested
+    return settings.load().settings.figures == "cdp"
 
 
 def _local_records(query: str) -> list[dict[str, Any]]:
@@ -986,7 +998,7 @@ def build_server(service: ScholarService) -> FastMCP:
                 refresh=refresh,
                 view=view,
                 resume_job_id=resume_job_id,
-                assets=assets,
+                assets=_assets_enabled(assets),
             )
         except (RiskBlocked, ScholarSearchError, OSError, ValueError) as error:
             return _payload(error)

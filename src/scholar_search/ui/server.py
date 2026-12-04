@@ -688,16 +688,9 @@ def _handler_class(home: Path | None, port_holder: dict[str, int]) -> type[BaseH
                 self._see_other("/?tab=tools&saved=1")
                 return True
             if path == "/do/capture":
-                patch: dict[str, Any] = {
-                    "figures": str(body.get("figures") or "cdp"),
-                    "cdpAttach": body.get("cdpAttach") == "1",
-                    "keepHistory": body.get("keepHistory") == "1",
-                    "libraryRoot": str(body.get("libraryRoot") or "").strip(),
-                }
-                try:
-                    patch["settleMs"] = int(str(body.get("settleMs") or "800"))
-                except ValueError:
-                    patch["settleMs"] = 800
+                # Only the switch that is wired to the capture path is written here; the
+                # other settings fields stay in the file untouched.
+                patch: dict[str, Any] = {"figures": str(body.get("figures") or "cdp")}
                 try:
                     settings.save(patch, base)
                 except OSError as error:
