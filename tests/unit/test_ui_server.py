@@ -141,7 +141,7 @@ def test_the_open_actions_say_what_they_asked_for(
     monkeypatch.setattr(ui, "open_folder", lambda target, home: None)
     status, body = _request(server, "/do/reveal", method="POST", payload={"path": ""})
     assert status == 200
-    assert "已发送打开请求" in body.decode()
+    assert "已在系统里打开" in body.decode()
 
 
 def test_status_reports_versions_and_library(server: ui.UiServer) -> None:

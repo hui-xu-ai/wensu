@@ -29,7 +29,7 @@ from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Any
-from urllib.parse import parse_qs
+from urllib.parse import parse_qs, quote
 
 from .. import __version__, library, settings
 from ..core import doctor
@@ -410,6 +410,8 @@ def _handler_class(home: Path | None, port_holder: dict[str, int]) -> type[BaseH
             message: str = "",
             page: int = 1,
             size: int = 0,
+            opened: str = "",
+            failed: str = "",
         ) -> None:
             if tab == "library":
                 records = library_records(base)
@@ -426,7 +428,14 @@ def _handler_class(home: Path | None, port_holder: dict[str, int]) -> type[BaseH
                     ]
                 self._html(
                     render.render_library(
-                        records, str(base / "pages"), tab, query, page=page, size=size or 50
+                        records,
+                        str(base / "pages"),
+                        tab,
+                        query,
+                        page=page,
+                        size=size or 50,
+                        opened=opened,
+                        failed=failed,
                     )
                 )
                 return
@@ -474,6 +483,8 @@ def _handler_class(home: Path | None, port_holder: dict[str, int]) -> type[BaseH
                     query.get("saved") == "1",
                     page=max(1, int(query.get("page", "1") or 1)),
                     size=max(0, int(query.get("size", "0") or 0)),
+                    opened=query.get("opened", ""),
+                    failed=query.get("failed", ""),
                 )
                 return
             if not self._same_origin():
@@ -554,35 +565,23 @@ def _handler_class(home: Path | None, port_holder: dict[str, int]) -> type[BaseH
                 return [str(value) for value in values]
 
             if path in ("/do/open-md", "/do/open-folder", "/do/reveal"):
+                back = "/?tab=library"
                 try:
                     if path == "/do/open-md":
                         target = (
                             base / "pages" / str(body.get("slug") or "") / "md" / "page.md"
                         ).resolve()
                         open_path(target, base)
-                        what = f"用默认程序打开 {target}"
                     else:
                         raw = str(body.get("path") or "")
                         target = Path(raw) if raw.strip() else base / "pages"
                         open_folder(target, base)
-                        what = f"在资源管理器中打开 {target}"
                 except (PermissionError, FileNotFoundError, OSError) as error:
-                    self._html(
-                        render.render_notice(
-                            "打不开", str(error), "可以退回到「文件夹」按钮或手动打开上面的路径。"
-                        )
-                    )
+                    # One click must end where it started: back on the library with a note,
+                    # not on a page the user has to read and leave.
+                    self._see_other(f"{back}&failed={quote(str(error))}")
                     return True
-                # Say what was asked for: a window that never appears would otherwise be
-                # indistinguishable from a button that did nothing at all.
-                self._html(
-                    render.render_notice(
-                        "已发送打开请求",
-                        f"已请求{what}",
-                        "如果没有看到窗口：这个服务进程可能没有桌面权限——请在你自己的终端里"
-                        "重新运行 wensu ui，再点一次。",
-                    )
-                )
+                self._see_other(f"{back}&opened={quote(str(target))}")
                 return True
             if path == "/do/tools":
                 chosen = body.get("tools")
@@ -617,14 +616,27 @@ def _handler_class(home: Path | None, port_holder: dict[str, int]) -> type[BaseH
                 page = max(1, int(str(body.get("page") or "1")))
                 size = max(1, int(str(body.get("size") or "20")))
                 chosen = _selection()
-                chosen.clear()
-                chosen.update(slug for slug in chosen_slugs() if slug)
+                if action == "clear":
+                    chosen.clear()
+                else:
+                    # A form only carries the current page's boxes: drop the page's slugs
+                    # from the selection and re-add the ones that came back checked. That
+                    # is how a selection survives paging without any JavaScript.
+                    raw_page = body.get("page_slugs")
+                    on_page = (
+                        raw_page if isinstance(raw_page, list) else ([raw_page] if raw_page else [])
+                    )
+                    chosen.difference_update(str(slug) for slug in on_page if slug)
+                    chosen.update(slug for slug in chosen_slugs() if slug)
                 if action == "select-page":
                     window = library_records(base)[(page - 1) * size : page * size]
                     chosen.update(str(record.get("slug") or "") for record in window)
                 elif action == "select-all":
                     chosen.update(str(record.get("slug") or "") for record in library_records(base))
                 elif action == "plan":
+                    if not chosen:
+                        self._render("clean", message="先勾选要删除的条目，或用「全选所有」")
+                        return True
                     return self._show_plan(sorted(chosen))
                 self._see_other(f"/?tab=clean&page={page}&size={size}")
                 return True

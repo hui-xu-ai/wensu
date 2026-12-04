@@ -168,6 +168,8 @@ def render_library(
     query: str = "",
     page: int = 1,
     size: int = 50,
+    opened: str = "",
+    failed: str = "",
 ) -> str:
     total = len(records)
     pages = max(1, (total + size - 1) // size)
@@ -199,6 +201,8 @@ def render_library(
         )
     head = [
         "<h2>本地库</h2>",
+        f'<p class="notice">已在系统里打开：{escape(opened)}</p>' if opened else "",
+        f'<p class="notice bad">打开失败：{escape(failed)}</p>' if failed else "",
         '<p class="hint">一个 DOI 一个文件夹，<code>/</code> 已替换为 <code>_</code>。</p>',
         '<div class="toolbar">',
         f'<form class="inline" method="get" action="/"><input type="hidden" name="tab" value="library">'
@@ -326,14 +330,21 @@ def render_clean(
     )
     notice = f'<p class="notice">{escape(message)}</p>' if message else ""
     chosen = f"已选 {len(selected)} 篇"
+    # Which slugs this page shows: the server can then tell "unchecked here" from
+    # "selected on another page" when a form comes back without JavaScript.
+    page_hidden = "".join(
+        f'<input type="hidden" name="page_slugs" value="{escape(str(record.get("slug") or ""))}">'
+        for record in window
+    )
     body = f"""<h2>清理</h2>
 <p class="hint">勾选要删的条目（可全选本页或全部），点「删除选中」后先看清单，再确认。</p>
 {notice}
+{_pager(page, pages, total, "tab=clean", size)}
 <form method="post" action="/do/clean-select">
 <input type="hidden" name="page" value="{page}"><input type="hidden" name="size" value="{size}">
+{page_hidden}
 <table><thead><tr><th>选</th><th>DOI / 文件夹</th><th>标题</th><th class="num">占用</th></tr></thead>
 <tbody>{rows or '<tr><td colspan="4" class="hint">本地库是空的。</td></tr>'}</tbody></table>
-{_pager(page, pages, total, "tab=clean", size)}
 <div class="toolbar" style="margin-top:12px">
 <button name="action" value="select-page">全选本页</button>
 <button name="action" value="select-all">全选所有（{total}）</button>
