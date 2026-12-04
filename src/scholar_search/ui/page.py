@@ -105,7 +105,10 @@ footer { color: var(--muted); font-size: 12px; padding: 12px 24px; border-top: 1
     <div class="toolbar">
       <input type="search" id="q" placeholder="搜索 DOI / 标题 / 年份 / 渠道">
       <button class="act" id="refresh">刷新</button>
-      <button class="act" id="open-root">打开文献文件夹</button>
+      <form method="post" action="/api/open-folder" target="wensu-sink" style="display:inline">
+        <input type="hidden" name="path" value="">
+        <button class="act">打开文献文件夹</button>
+      </form>
       <span class="sub" id="libstats"></span>
     </div>
     <table id="libtable">
@@ -170,11 +173,9 @@ footer { color: var(--muted); font-size: 12px; padding: 12px 24px; border-top: 1
 
   <section data-tab="clean">
     <h2>清理</h2>
-    <p class="hint">按 DOI 删除本地结果。删除前先出清单（含绝对路径），要输入 <code>DELETE</code> 才会真的删。</p>
+    <p class="hint">勾选要删的条目，点「删除选中」；会先弹出确认框列出路径，确认后才删。删掉的东西不可恢复，但可以重新抓取。</p>
     <div class="toolbar">
-      <button class="act" id="clean-plan">生成清单</button>
-      <input type="text" id="clean-confirm" placeholder="输入 DELETE 确认" aria-label="确认删除">
-      <button class="primary" id="clean-run">执行清理</button>
+      <button class="primary" id="clean-run">删除选中</button>
       <span class="sub" id="clean-msg"></span>
     </div>
     <div id="clean-pick"></div>
@@ -184,6 +185,13 @@ footer { color: var(--muted); font-size: 12px; padding: 12px 24px; border-top: 1
 <footer>只监听 127.0.0.1；关闭本页不影响命令行与 MCP。</footer>
 
 <script>
+window.addEventListener('error', (event) => reportError(`${event.message} @${event.lineno}:${event.colno}`));
+window.addEventListener('unhandledrejection', (event) => reportError(`promise: ${event.reason}`));
+function reportError(message) {
+  try { fetch('/api/log', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ message }) }); }
+  catch (error) { /* reporting must never break the page */ }
+}
+
 async function api(path, options = {}) {
   const response = await fetch(path, {
     ...options,
@@ -226,10 +234,15 @@ function renderLibrary() {
     <td class="num">${r.figures}</td>
     <td>${esc((r.capturedAt || '').slice(0, 16).replace('T', ' '))}</td>
     <td>
-      <button class="act" data-md="${esc(r.slug)}" ${r.hasMd ? '' : 'disabled'}>打开 md</button>
+      <form method="post" action="/api/open-file" target="wensu-sink" style="display:inline">
+        <input type="hidden" name="slug" value="${esc(r.slug)}">
+        <button class="act" ${r.hasMd ? '' : 'disabled'}>打开 md</button>
+      </form>
+      <form method="post" action="/api/open-folder" target="wensu-sink" style="display:inline">
+        <input type="hidden" name="path" value="${esc(r.path)}">
+        <button class="act">文件夹</button>
+      </form>
       <button class="act" data-doi="${esc(r.doi || r.slug)}">复制 DOI</button>
-      <button class="act" data-pathcopy="${esc(r.path)}">复制路径</button>
-      <button class="act" data-open="${esc(r.path)}">文件夹</button>
     </td>
   </tr>`).join('');
   document.getElementById('libempty').hidden = rows.length > 0;
@@ -252,37 +265,19 @@ document.addEventListener('click', async (event) => {
     if (tab.dataset.tab === 'library') await loadLibrary().catch(showError);
     return;
   }
-  const md = event.target.closest('[data-md]');
-  if (md) {
-    try { await api('/api/open-file', { method: 'POST', body: JSON.stringify({ slug: md.dataset.md }) }); }
-    catch (error) { alert(`打不开：${error.message}`); }
-    return;
-  }
+
   const doi = event.target.closest('[data-doi]');
   if (doi) {
     try { await navigator.clipboard.writeText(doi.dataset.doi); doi.textContent = '已复制'; }
     catch (error) { alert(`复制失败：${error.message}`); }
     return;
   }
-  const copy = event.target.closest('[data-pathcopy]');
-  if (copy) {
-    try { await navigator.clipboard.writeText(copy.dataset.pathcopy); copy.textContent = '已复制'; }
-    catch (error) { alert(`复制失败：${error.message}`); }
-    return;
-  }
-  const open = event.target.closest('[data-open]');
-  if (open) {
-    try { await api('/api/open-folder', { method: 'POST', body: JSON.stringify({ path: open.dataset.open }) }); }
-    catch (error) { alert(`打不开：${error.message}`); }
-  }
+
 });
 
 document.getElementById('refresh').addEventListener('click', () => loadLibrary().catch(showError));
 document.getElementById('q').addEventListener('input', renderLibrary);
-document.getElementById('open-root').addEventListener('click', async () => {
-  try { await api('/api/open-folder', { method: 'POST', body: JSON.stringify({ path: '' }) }); }
-  catch (error) { alert(`打不开：${error.message}`); }
-});
+
 
 function showError(error) {
   document.getElementById('ver').textContent = `出错：${error.message}`;
@@ -372,39 +367,31 @@ document.getElementById('capture-save').addEventListener('click', async () => { 
     msg.textContent = `保存失败：${error.message}`;
   }
 });
-document.getElementById('clean-plan').addEventListener('click', async () => {
+document.getElementById('clean-run').addEventListener('click', async () => {
   const msg = document.getElementById('clean-msg');
   const picked = [...document.querySelectorAll('[data-pick]:checked')].map((box) => box.dataset.pick);
   if (!picked.length) { msg.textContent = '先勾选要删的条目'; return; }
   msg.textContent = '生成清单…';
   try {
     const plan = await api('/api/clean/plan', { method: 'POST', body: JSON.stringify({ slugs: picked }) });
+    const listing = plan.items.slice(0, 10).map((item) => `· ${item.path}  (${bytes(item.bytes)})`).join('\n');
+    const more = plan.items.length > 10 ? `\n…还有 ${plan.items.length - 10} 项` : '';
     document.getElementById('clean-preview').innerHTML = `<table><thead><tr>
         <th>将删除</th><th class="num">占用</th></tr></thead><tbody>
         ${plan.items.map((item) => `<tr><td><code>${esc(item.path)}</code></td><td class="num">${bytes(item.bytes)}</td></tr>`).join('')}
         ${plan.rejected.map((item) => `<tr><td class="bad">已拒绝：<code>${esc(item.slug)}</code></td><td class="num">${esc(item.reason)}</td></tr>`).join('')}
       </tbody></table><p class="hint">合计 ${plan.count} 项 · ${bytes(plan.bytes)}。不可恢复，但可以重新抓取。</p>`;
-    msg.textContent = '';
-  } catch (error) {
-    msg.textContent = `生成失败：${error.message}`;
-  }
-});
-
-document.getElementById('clean-run').addEventListener('click', async () => {
-  const msg = document.getElementById('clean-msg');
-  const picked = [...document.querySelectorAll('[data-pick]:checked')].map((box) => box.dataset.pick);
-  const confirm = document.getElementById('clean-confirm').value.trim();
-  if (!picked.length) { msg.textContent = '先勾选要删的条目'; return; }
-  if (confirm !== 'DELETE') { msg.textContent = '确认框里要原样输入 DELETE'; return; }
-  msg.textContent = '删除中…';
-  try {
-    const result = await api('/api/clean', { method: 'POST', body: JSON.stringify({ slugs: picked, confirm }) });
+    if (!plan.count) { msg.textContent = '没有可删除的条目'; return; }
+    if (!window.confirm(`将永久删除 ${plan.count} 项（${bytes(plan.bytes)}）：\n\n${listing}${more}\n\n确认删除？`)) {
+      msg.textContent = '已取消，没有删除任何东西';
+      return;
+    }
+    msg.textContent = '删除中…';
+    const result = await api('/api/clean', { method: 'POST', body: JSON.stringify({ slugs: picked, confirm: 'DELETE' }) });
     msg.textContent = `已删 ${result.removed.length} 项 · ${bytes(result.bytes)}`
       + (result.failed.length ? ` · 失败 ${result.failed.length} 项` : '');
     document.getElementById('clean-preview').innerHTML = '';
-    document.getElementById('clean-confirm').value = '';
     await loadLibrary();
-    renderCleanPick();
   } catch (error) {
     msg.textContent = `删除失败：${error.message}`;
   }
@@ -430,6 +417,7 @@ document.addEventListener('change', (event) => {
   }
 });
 </script>
+<iframe name="wensu-sink" title="sink" style="display:none"></iframe>
 </body>
 </html>
 """

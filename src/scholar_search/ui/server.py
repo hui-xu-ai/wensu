@@ -29,6 +29,7 @@ from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Any
+from urllib.parse import parse_qs
 
 from .. import __version__, library, settings
 from ..core import doctor
@@ -285,9 +286,18 @@ def _handler_class(home: Path | None, port_holder: dict[str, int]) -> type[BaseH
         sys_version = ""
 
         def log_message(self, format: str, *args: Any) -> None:
-            # The default logger writes to stderr for every request; a UI refreshes
-            # often and this is a diagnostic surface, not a trace log.
-            return
+            # The default logger writes to stderr and vanishes under a hidden launch. The
+            # UI is a diagnostic surface, so every request goes to `state/ui.log` instead:
+            # a click that never appears there means the problem is in the page, not here.
+            try:
+                stamp = datetime.now(timezone.utc).isoformat()
+                line = f"{stamp} {self.command} {self.path} {format % args}\n"
+                path = _state_dir() / "ui.log"
+                path.parent.mkdir(parents=True, exist_ok=True)
+                with path.open("a", encoding="utf-8") as handle:
+                    handle.write(line)
+            except OSError:
+                return
 
         # -- plumbing -------------------------------------------------
         def _send(self, status: HTTPStatus, body: bytes, content_type: str) -> None:
@@ -329,11 +339,31 @@ def _handler_class(home: Path | None, port_holder: dict[str, int]) -> type[BaseH
             if length <= 0 or length > 1_000_000:
                 return {}
             raw = self.rfile.read(length)
+            content_type = (self.headers.get("content-type") or "").split(";", 1)[0].strip()
+            if content_type == "application/x-www-form-urlencoded":
+                # Row actions are plain <form> posts, so they keep working even if the
+                # page's own script is broken or blocked.
+                parsed = parse_qs(raw.decode("utf-8", "replace"), keep_blank_values=True)
+                return {
+                    key: values[0] if len(values) == 1 else values for key, values in parsed.items()
+                }
             try:
                 payload = json.loads(raw.decode("utf-8"))
             except (UnicodeDecodeError, ValueError):
                 return {}
             return payload if isinstance(payload, dict) else {}
+
+        def _is_form(self) -> bool:
+            return (self.headers.get("content-type") or "").startswith(
+                "application/x-www-form-urlencoded"
+            )
+
+        def _form_sink(self) -> None:
+            """A form post lands in a hidden iframe; a 204 keeps it blank."""
+
+            self.send_response(HTTPStatus.NO_CONTENT)
+            self.send_header("content-length", "0")
+            self.end_headers()
 
         # -- routes ---------------------------------------------------
         def do_GET(self) -> None:
@@ -418,6 +448,21 @@ def _handler_class(home: Path | None, port_holder: dict[str, int]) -> type[BaseH
                 return
             path = self.path.split("?", 1)[0]
             body = self._body()
+            if path == "/api/log":
+                # The page reports its own JS errors here; without it a broken handler is
+                # invisible in a browser the agent cannot see.
+                message = body.get("message")
+                try:
+                    log_path = _state_dir() / "ui.log"
+                    log_path.parent.mkdir(parents=True, exist_ok=True)
+                    with log_path.open("a", encoding="utf-8") as handle:
+                        handle.write(
+                            f"{datetime.now(timezone.utc).isoformat()} PAGE {str(message)[:500]}\n"
+                        )
+                except OSError:
+                    pass
+                self._json(HTTPStatus.OK, {"ok": True})
+                return
             if path == "/api/clean/plan":
                 slugs = body.get("slugs")
                 if not isinstance(slugs, list) or not all(isinstance(item, str) for item in slugs):
@@ -462,7 +507,10 @@ def _handler_class(home: Path | None, port_holder: dict[str, int]) -> type[BaseH
                 except OSError as error:
                     self._error(HTTPStatus.INTERNAL_SERVER_ERROR, f"could not open: {error}")
                     return
-                self._json(HTTPStatus.OK, {"ok": True, "opened": str(target)})
+                if self._is_form():
+                    self._form_sink()
+                else:
+                    self._json(HTTPStatus.OK, {"ok": True, "opened": str(target)})
                 return
             if path == "/api/open-folder":
                 raw = body.get("path")
@@ -478,7 +526,10 @@ def _handler_class(home: Path | None, port_holder: dict[str, int]) -> type[BaseH
                 except OSError as error:
                     self._error(HTTPStatus.INTERNAL_SERVER_ERROR, f"could not open: {error}")
                     return
-                self._json(HTTPStatus.OK, {"ok": True, "opened": str(target)})
+                if self._is_form():
+                    self._form_sink()
+                else:
+                    self._json(HTTPStatus.OK, {"ok": True, "opened": str(target)})
                 return
             self._error(HTTPStatus.NOT_FOUND, f"no such endpoint: {path}")
 
