@@ -4,6 +4,24 @@ All notable changes to this project are documented here.
 Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 Versioning: [Semantic Versioning](https://semver.org/).
 
+## [0.18.1] - 2026-12-04
+
+### Added — 检索先查本地库
+
+`search` 现在先问本地：查询里带库中已有的 DOI，或 12 字符以上的标题片段命中本地标题，
+就直接返回 `source: "local"` 的记录（含 `path` / `md`）配 `quota_charged: 0`，不发一次请求。
+要强制联网传 `force_network: true`。实现上 `library.records()` / `library.match()` 成为
+本地设置页与 MCP 共用的一份扫描，两边对"库里有什么"不会再各说各话。
+
+### Fixed
+
+- **网页快照乱码**：MHTML 的 HTML 部分不带 `charset`，`get_content()` 按 latin-1 解码，
+  整页变成 `??`。改为先按 UTF-8 严格解码，再退回 part 声明与 latin-1（实测替换字符从整页降到 0）。
+- **删掉实测无效的按钮**：本地库行内「文件夹」、概览与本地库的「打开文献文件夹」、
+  阅读页的「用默认程序打开」「用系统程序开 mhtml」「打开文件夹」。后台服务进程没有桌面会话，
+  这些动作本来就唤不醒系统窗口；留着只会让人以为程序坏了。
+- **行内「mhtml」改为「快照」**：服务端把捕获拆包、图片内联后当普通网页送出，浏览器一定能打开。
+- 「保留历史」改名「重复抓取时保留旧版本」，并注明它与"先查本地库"无关。
 ## [0.18.0] - 2026-12-04
 
 ### Added — 本地设置页 `wensu ui`：一个固定网址，管理版本、本地库、工具开关与清理
