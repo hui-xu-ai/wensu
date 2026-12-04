@@ -4,6 +4,28 @@ All notable changes to this project are documented here.
 Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 Versioning: [Semantic Versioning](https://semver.org/).
 
+## [0.18.2] - 2026-12-05
+
+### Fixed — 文献目录设置只对一半页面生效
+
+设置页把「文献目录」改到别处后，`/api/library` 与清理会跟着走，但**概览显示的目录、站内阅读、
+网页快照、删除目标**仍硬编码 `home/pages`：于是抓到的文献落在新目录，页面却去旧目录找。
+现在 `status_payload`、`/api/library`、设置页占位、`/doc/<slug>` 阅读与快照、`/do/open-*`
+全部走 `library.pages_root()`，只有一处定义。
+
+实测：把目录指到临时目录后抓 MDPI `10.3390/s26041303`（图 4 张 / 136 KB 落在该目录），
+概览与设置页同步显示；阅读、快照按新路径打开；删除该篇 303、目录消失；清空设置后概览回到默认目录。
+
+### Fixed — 契约测试被本机设置污染
+
+`test_tool_schema_contract` 直接读真实 `settings.json`，用户把工具关到 5 个后该测试就断言失败
+（本该描述契约，却在描述某台机器）。改为 module 级临时 `SCHOLAR_SEARCH_HOME`。
+
+### Fixed — native host 清单丢失导致 bridge 永远未就绪
+
+`browser\native-host\com.scholar.search.json` 缺失时，注册表仍指向它，扩展连不上宿主，
+`wensu status` 永远 `bridge_ready: false`（0.18.1 期间实测踩到）。`wensu setup --browser edge
+--force-assets` 会重建清单，文档补记这一条。
 ## [0.18.1] - 2026-12-04
 
 ### Added — 检索先查本地库
