@@ -993,13 +993,18 @@ def serve_ui(port: int | None = None, *, open_browser: bool = True) -> int:
         )
     probe = writable_home()
     if not probe:
-        # A restricted launcher (agent sandbox, service account) can read the library but
-        # not delete from it. Saying so at startup is far kinder than letting every cleanup
-        # click fail later.
+        # Measured 2026-12-04 on this machine: the folder's ACL grants the user full
+        # control, PowerShell writes into it, but python.exe is refused with WinError 5 —
+        # i.e. something outside this program (a security suite's document guard) is
+        # blocking the interpreter. Say what to whitelist instead of guessing.
         print(
-            "wensu ui: 警告——当前进程对 "
+            "wensu ui: 警告——当前 Python 进程对 "
             f"{_pages_dir()} 没有写权限，删除文献、保存设置都会失败。\n"
-            "          请在你自己的终端窗口里运行本命令，而不是由其他程序在后台启动。",
+            "          目录权限本身是正常的，通常是安全软件拦了 python.exe。\n"
+            "          把下面两项加进安全软件的白名单/信任区即可：\n"
+            f"            程序：{sys.executable}\n"
+            f"            目录：{app_home()}\n"
+            f"          或改用到可写的库目录：set SCHOLAR_SEARCH_HOME=D:\\\\wensu-data",
             file=sys.stderr,
         )
     print(f"wensu ui: 打开 {server.url}  （可存成书签，地址固定）")
