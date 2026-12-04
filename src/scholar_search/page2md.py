@@ -919,8 +919,118 @@ def _section_markdown(
 # ------------------------------------------------------------------------ 图片
 
 
+# A caption is worth a line of its own in the Markdown: the alt text of `![…](…)` is
+# invisible in most renderers, which is why a converted article looked caption-less
+# (reported 2026-12-04). These helpers find the page's own caption text and put it under
+# the image, in addition to keeping it as the alt text.
+_GENERIC_ALT = re.compile(
+    r"^(?:fig(?:ure)?\.?\s*\d*|image|img|photo|picture|graphic|chart|table\s*\d*)?$",
+    re.IGNORECASE,
+)
+_CAPTION_CHROME = re.compile(r"open in figure viewer|powerpoint|download", re.IGNORECASE)
+_IMAGE_LINE = re.compile(r"^!\[(?P<alt>[^\]]*)\]\((?P<url>[^)\s]+)")
+
+
+def _clean_caption(text: str) -> str:
+    text = _CAPTION_CHROME.sub(" ", text or "")
+    text = re.sub(r"[\[\]()\r\n]+", " ", text)
+    return re.sub(r"\s+", " ", text).strip()[:250]
+
+
+def _caption_text(container: Any) -> str:
+    """The caption the page itself gives, or "" when there is nothing readable."""
+
+    try:
+        nodes = container.xpath('.//*[contains(@class, "caption") or self::figcaption]')
+    except AttributeError:
+        return ""
+    for node in nodes:
+        caption = _clean_caption(_text(node))
+        if len(caption) > 3 and not _GENERIC_ALT.match(caption):
+            return caption
+    for image in container.xpath(".//img"):
+        for attribute in ("alt", "title"):
+            caption = _clean_caption(image.get(attribute) or "")
+            if len(caption) > 12 and not _GENERIC_ALT.match(caption):
+                return caption
+    return ""
+
+
+def _image_captions(html: str) -> dict[str, str]:
+    """Map every image reference to the caption that belongs to it.
+
+    Looked up by full URL and by file-name stem, because the Markdown may point at a
+    localised copy (`assets/…`) while the page's `src` is still remote.
+    """
+
+    from lxml import html as LH
+
+    try:
+        doc = LH.fromstring(html)
+    except (ValueError, TypeError):
+        return {}
+    found: dict[str, str] = {}
+    for image in doc.xpath("//img"):
+        source = image.get("src") or ""
+        if not source or source.startswith("data:"):
+            continue
+        caption = ""
+        node = image
+        for _ in range(5):
+            node = node.getparent()
+            if node is None:
+                break
+            caption = _caption_text(node)
+            if caption:
+                break
+        if not caption:
+            continue
+        found.setdefault(source, caption)
+        stem = _stem_of(source)
+        if stem:
+            found.setdefault(stem, caption)
+    return found
+
+
+def _captionise_images(markdown: str, html: str) -> str:
+    """Give every image its caption text underneath, and as alt text when it had none."""
+
+    if not markdown or "![" not in markdown:
+        return markdown
+    captions = _image_captions(html)
+    if not captions:
+        return markdown
+    lines = markdown.splitlines()
+    out: list[str] = []
+    for index, line in enumerate(lines):
+        match = _IMAGE_LINE.match(line.strip())
+        if not match:
+            out.append(line)
+            continue
+        url = match.group("url")
+        caption = captions.get(url) or captions.get(_stem_of(url)) or ""
+        if not caption:
+            out.append(line)
+            continue
+        if _GENERIC_ALT.match(match.group("alt").strip()):
+            line = f"![{caption}]({url})"
+        out.append(line)
+        # A caption line that is already there (from `_figure_block`, or a previous run)
+        # must not be added a second time.
+        following = ""
+        for candidate in lines[index + 1 :]:
+            if candidate.strip():
+                following = candidate.strip()
+                break
+        if following.startswith(f"*{caption}"):
+            continue
+        out.append("")
+        out.append(f"*{caption}*")
+    return "\n".join(out)
+
+
 def _figure_block(figure: Any) -> str:
-    """单个 `<figure>` → 一行 `![caption](src)`。位置由调用方决定（正文里就地插入）。"""
+    """单个图容器 → `![caption](src)` 加一行可见的图注。位置由调用方决定。"""
 
     images = figure.xpath(".//img")
     if not images:
@@ -928,21 +1038,14 @@ def _figure_block(figure: Any) -> str:
     source = images[0].get("src") or ""
     if not source or source.startswith("data:"):
         return ""
-    captions = figure.xpath('.//*[contains(@class, "caption") or self::figcaption]')
-    caption = ""
-    for node in captions:
-        text = _text(node)
-        if text and not text.lower().startswith("download"):
-            caption = text
-            break
+    caption = _caption_text(figure)
     if not caption:
-        caption = f"figure {figure.get('id') or ''}".strip()
-    # Wiley glues its viewer chrome onto the caption: "Figure 1Open in figure viewerPowerPoint
-    # The structure of …". It is the page's own label, not the figure's text.
-    caption = re.sub(r"open in figure viewer|powerpoint", " ", caption, flags=re.IGNORECASE)
-    caption = re.sub(r"[\[\]()\r\n]+", " ", caption)
-    caption = re.sub(r"\s+", " ", caption).strip()[:200] or "figure"
-    return f"![{caption}]({source})"
+        # No readable caption on the page: keep its own label so the image is findable.
+        label = f"figure {figure.get('id') or ''}".strip()
+        return f"![{label}]({source})"
+    # The alt text alone is invisible in most renderers, so the caption also gets a line
+    # of its own underneath (reported 2026-12-04: "md 里没有图注").
+    return f"![{caption}]({source})\n\n*{caption}*"
 
 
 def _figure_markdown(html: str, limit: int = 40) -> str:
@@ -1988,6 +2091,8 @@ def convert(
             markdown, copied, missing = _localise_images(body, source, out, _mhtml_parts(source))
             info["images_source"] = "mhtml"
         markdown = _dedupe_images(markdown)
+        # Every image gets the page's own caption under it; alt text alone is invisible.
+        markdown = _captionise_images(markdown, html)
         markdown, links = _strip_links(markdown)
         info["links"] = len(links)
         if links:
