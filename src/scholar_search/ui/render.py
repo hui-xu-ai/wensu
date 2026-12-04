@@ -36,10 +36,11 @@ body { margin:0; background:var(--bg); color:var(--fg); font:14px/1.55 "Segoe UI
 header { display:flex; align-items:baseline; gap:12px; padding:18px 24px; border-bottom:1px solid var(--line); }
 header h1 { margin:0; font-size:17px; font-weight:600; }
 header .ver { color:var(--muted); font-size:12px; }
-main { display:grid; grid-template-columns:168px 1fr; min-height:calc(100vh - 62px); }
-nav { border-right:1px solid var(--line); padding:14px 10px; }
-nav a { display:block; padding:8px 10px; margin-bottom:4px; border-radius:8px; color:var(--fg); text-decoration:none; }
-nav a[aria-current="page"] { background:var(--card); font-weight:600; }
+main { display:block; min-height:calc(100vh - 62px); }
+nav { display:flex; gap:8px; padding:10px 24px 0; border-bottom:1px solid var(--line); }
+nav a { flex:1 1 0; text-align:center; padding:9px 6px; border:1px solid transparent; border-bottom:none; border-radius:9px 9px 0 0; color:var(--muted); text-decoration:none; }
+nav a:hover { color:var(--accent); }
+nav a[aria-current="page"] { background:var(--card); border-color:var(--line); color:var(--fg); font-weight:600; }
 section { padding:20px 24px; }
 h2 { margin:0 0 4px; font-size:15px; }
 .hint { color:var(--muted); margin:0 0 16px; font-size:13px; }
@@ -363,12 +364,13 @@ def render_clean(
             for item in confirm_items
         )
         total_bytes = sum(int(item.get("bytes") or 0) for item in confirm_items)
-        toolbar = f"""<form method="post" action="/do/clean">
+        toolbar = f"""<div class="toolbar" style="margin-bottom:10px">
+<form method="post" action="/do/clean" style="display:inline">
 {hidden}<input type="hidden" name="confirm" value="DELETE">
-<div class="toolbar" style="margin-bottom:10px">
 <button class="primary">确认删除 {len(list(confirm_items))} 项（{human_bytes(total_bytes)}）</button>
-</div></form>
-<div class="toolbar" style="margin-bottom:10px"><a href="/?tab=clean"><button type="button">取消</button></a></div>"""
+</form>
+<a href="/?tab=clean"><button type="button">取消</button></a>
+</div>"""
         listing = (
             '<table><thead><tr><th>将删除的绝对路径</th><th class="num">占用</th></tr></thead>'
             f"<tbody>{paths}</tbody></table>"

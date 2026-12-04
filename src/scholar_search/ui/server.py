@@ -754,13 +754,23 @@ def _handler_class(home: Path | None, port_holder: dict[str, int]) -> type[BaseH
                 chosen.update(chosen_slugs())
                 try:
                     result = library.remove(sorted(chosen), str(body.get("confirm") or ""), base)
-                except PermissionError as error:
-                    self._html(
-                        render.render_notice("删除被拒绝", str(error), "刷新清理页重新选择。")
+                except (PermissionError, OSError) as error:
+                    self._render("clean", message=f"删除失败：{error}")
+                    return True
+                gone = len(result["removed"])
+                trouble = [f"{entry['slug']}：{entry['reason']}" for entry in result["failed"]]
+                trouble += [f"{entry['slug']}：{entry['reason']}" for entry in result["rejected"]]
+                if trouble:
+                    # Never say "deleted" while the folder still exists: report what
+                    # stayed behind and why.
+                    self._render(
+                        "clean",
+                        message=f"已删 {gone} 项，另有 {len(trouble)} 项没删掉："
+                        + "；".join(trouble[:5]),
                     )
                     return True
                 _selection().clear()
-                self._see_other(f"/?tab=clean&removed={len(result['removed'])}")
+                self._see_other(f"/?tab=clean&removed={gone}")
                 return True
             return False
 
