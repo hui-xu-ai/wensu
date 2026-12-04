@@ -116,7 +116,9 @@ def _desktop_folders() -> list[Path]:
             b"\x3a\xcc\xbf\xb4\x2c\xdb\x4c\x42\xb0\x29\x7f\xe9\x9a\x87\xc6\x41", 16
         )
         if ctypes.windll.shell32.SHGetKnownFolderPath(guid, 0, None, ctypes.byref(buffer)) == 0:
-            folders.append(Path(buffer.value))
+            resolved = buffer.value
+            if resolved:
+                folders.append(Path(resolved))
             ctypes.windll.ole32.CoTaskMemFree(buffer)
     except (AttributeError, OSError, ValueError):
         pass
