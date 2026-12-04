@@ -1967,7 +1967,12 @@ def convert(
     capture_sha256 = hashlib.sha256(source.read_bytes()).hexdigest()
     body, info = _extract_body(html)
     out.mkdir(parents=True, exist_ok=True)
-    shutil.copy2(source, out / ("page.mhtml" if form == "mhtml" else "page.html"))
+    # One capture per article. When the caller converts the capture that already lives in
+    # `pages/<slug>/page.mhtml` into `pages/<slug>/md/`, copying it next to the Markdown
+    # doubles every article on disk (measured 2026-12-04: two identical 3 MB files per
+    # paper). The copy only makes sense when the source is elsewhere.
+    if source.parent != out.parent:
+        shutil.copy2(source, out / ("page.mhtml" if form == "mhtml" else "page.html"))
 
     markdown = ""
     if body:

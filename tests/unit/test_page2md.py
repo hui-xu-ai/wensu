@@ -287,6 +287,25 @@ def test_convert_writes_page_and_meta(
         json.loads((out / "meta.json").read_text(encoding="utf-8"))["tool"] == page2md.TOOL_VERSION
     )
     assert meta["form"] == "html"
+    # The capture is not copied next to the Markdown: one article keeps one capture, and
+    # converting in place (`pages/<slug>` → `pages/<slug>/md`) used to double it on disk.
+    assert not (out / "page.html").is_file()
+
+
+def test_convert_copies_the_capture_when_the_source_lives_elsewhere(
+    sample_dir: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(
+        page2md, "_extract_body", lambda html: ("## 1. Introduction\n\nbody", {"title": "T"})
+    )
+    capture = tmp_path / "capture"
+    capture.mkdir()
+    elsewhere = capture / "page.html"
+    shutil.copy2(sample_dir, elsewhere)
+    out = tmp_path / "out"
+
+    page2md.convert(elsewhere, out)
+
     assert (out / "page.html").is_file()
 
 

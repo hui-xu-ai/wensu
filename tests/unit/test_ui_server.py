@@ -94,7 +94,7 @@ def test_the_page_is_server_rendered(server: ui.UiServer) -> None:
     assert status == 200
     markup = body.decode()
     assert "10.1234_demo.2026.001" in markup
-    assert 'action="/do/open-md"' in markup
+    assert 'href="/doc/10.1234_demo.2026.001"' in markup
 
 
 def test_the_cleanup_plan_page_asks_for_confirmation(server: ui.UiServer, home: Path) -> None:

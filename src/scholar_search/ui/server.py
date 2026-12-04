@@ -34,6 +34,7 @@ from urllib.parse import parse_qs, quote
 from .. import __version__, library, settings
 from ..core import doctor
 from ..core.config import HARD, app_home, browser_state_paths
+from . import markdown as markdown_mod
 from . import render
 
 DEFAULT_PORT = 19872
@@ -78,6 +79,20 @@ def _selection() -> set[str]:
     """
 
     return _SELECTION
+
+
+_ASSET_TYPES = {
+    ".png": "image/png",
+    ".jpg": "image/jpeg",
+    ".jpeg": "image/jpeg",
+    ".webp": "image/webp",
+    ".gif": "image/gif",
+    ".svg": "image/svg+xml",
+}
+
+
+def _asset_type(suffix: str) -> str:
+    return _ASSET_TYPES.get(suffix.lower(), "application/octet-stream")
 
 
 def _log_path() -> Path:
@@ -197,6 +212,7 @@ def library_records(home: Path | None = None) -> list[dict[str, Any]]:
                 "bytes": _dir_bytes(directory),
                 "figures": figures,
                 "hasMd": (directory / "md" / "page.md").is_file(),
+                "hasMhtml": (directory / "page.mhtml").is_file(),
                 "capturedAt": captured.isoformat() if captured else "",
                 "path": str(directory),
             }
@@ -467,6 +483,7 @@ def _handler_class(home: Path | None, port_holder: dict[str, int]) -> type[BaseH
                         message,
                         page=page,
                         size=size or 20,
+                        duplicates=library.duplicates(base),
                     )
                 )
                 return
@@ -486,6 +503,9 @@ def _handler_class(home: Path | None, port_holder: dict[str, int]) -> type[BaseH
                     opened=query.get("opened", ""),
                     failed=query.get("failed", ""),
                 )
+                return
+            if path.startswith("/doc/"):
+                self._document(path)
                 return
             if not self._same_origin():
                 return
@@ -528,6 +548,61 @@ def _handler_class(home: Path | None, port_holder: dict[str, int]) -> type[BaseH
                 return
             self._error(HTTPStatus.NOT_FOUND, f"no such endpoint: {path}")
 
+        def _document(self, path: str) -> None:
+            """Serve the converted article, its raw Markdown and its local images."""
+
+            parts = [piece for piece in path.split("/") if piece]
+            if len(parts) < 2:
+                self._html(render.render_notice("找不到文章", "URL 里缺少 DOI 目录名。"))
+                return
+            slug = parts[1]
+            folder = (base / "pages" / slug).resolve()
+            if folder.parent != (base / "pages").resolve() or not folder.is_dir():
+                self._html(render.render_notice("找不到文章", f"没有这个目录：{slug}"))
+                return
+            markdown_file = folder / "md" / "page.md"
+            if len(parts) >= 3 and parts[2] == "asset":
+                name = "/".join(parts[3:])
+                asset = (folder / "md" / "assets" / name).resolve()
+                if (folder / "md" / "assets").resolve() not in asset.parents or not asset.is_file():
+                    self._error(HTTPStatus.NOT_FOUND, f"no such asset: {name}")
+                    return
+                self._send(HTTPStatus.OK, asset.read_bytes(), _asset_type(asset.suffix))
+                return
+            if not markdown_file.is_file():
+                self._html(
+                    render.render_notice(
+                        "还没有 Markdown",
+                        f"这篇没有 md/page.md：{markdown_file}",
+                        "先调用一次 page2md，或检查这个目录是不是只抓了页面。",
+                    )
+                )
+                return
+            text, truncated = markdown_mod.read_markdown(markdown_file)
+            title = slug
+            for record in library_records(base):
+                if record.get("slug") == slug and record.get("title"):
+                    title = str(record["title"])
+                    break
+            markup = markdown_mod.to_html(text)
+            # Figures live in `md/assets/`, beside the Markdown: point them at the asset
+            # route so the page shows the image instead of a broken icon.
+            for prefix in ('src="assets/', "src='assets/", 'src="./assets/', "src='./assets/"):
+                quote_char = prefix[4]
+                markup = markup.replace(
+                    prefix, f"src={quote_char}/doc/{quote(slug, safe='')}/asset/"
+                )
+            self._html(
+                render.render_document(
+                    title,
+                    slug,
+                    markup,
+                    str(markdown_file),
+                    truncated,
+                    (folder / "page.mhtml").is_file(),
+                )
+            )
+
         def do_PUT(self) -> None:
             if not self._same_origin():
                 return
@@ -564,13 +639,12 @@ def _handler_class(home: Path | None, port_holder: dict[str, int]) -> type[BaseH
                 values = raw if isinstance(raw, list) else ([raw] if raw else [])
                 return [str(value) for value in values]
 
-            if path in ("/do/open-md", "/do/open-folder", "/do/reveal"):
+            if path in ("/do/open-md", "/do/open-mhtml", "/do/open-folder", "/do/reveal"):
                 back = "/?tab=library"
                 try:
-                    if path == "/do/open-md":
-                        target = (
-                            base / "pages" / str(body.get("slug") or "") / "md" / "page.md"
-                        ).resolve()
+                    if path in ("/do/open-md", "/do/open-mhtml"):
+                        name = "md/page.md" if path == "/do/open-md" else "page.mhtml"
+                        target = (base / "pages" / str(body.get("slug") or "") / name).resolve()
                         open_path(target, base)
                     else:
                         raw = str(body.get("path") or "")
@@ -639,6 +713,32 @@ def _handler_class(home: Path | None, port_holder: dict[str, int]) -> type[BaseH
                         return True
                     return self._show_plan(sorted(chosen))
                 self._see_other(f"/?tab=clean&page={page}&size={size}")
+                return True
+            if path == "/do/dedupe-plan":
+                found = library.duplicates(base)
+                if not found:
+                    self._render("clean", message="没有需要清理的重复副本")
+                    return True
+                self._html(
+                    render.render_confirm(
+                        found,
+                        [],
+                        sum(int(item["bytes"]) for item in found),
+                        action="/do/dedupe",
+                        heading="确认清理重复副本",
+                        note="只删除 md/ 目录里那份与 page.mhtml 字节完全相同的副本。",
+                    )
+                )
+                return True
+            if path == "/do/dedupe":
+                try:
+                    result = library.dedupe(str(body.get("confirm") or ""), base)
+                except PermissionError as error:
+                    self._html(
+                        render.render_notice("清理被拒绝", str(error), "刷新清理页重新操作。")
+                    )
+                    return True
+                self._see_other(f"/?tab=clean&deduped={len(result['removed'])}")
                 return True
             if path == "/do/clean-plan":
                 chosen = _selection()

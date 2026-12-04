@@ -16,6 +16,7 @@ from __future__ import annotations
 
 from collections.abc import Iterable, Mapping, Sequence
 from html import escape
+from pathlib import Path
 from typing import Any
 from urllib.parse import quote
 
@@ -59,6 +60,9 @@ form.inline { display:inline; }
 .toolbar { display:flex; gap:10px; align-items:center; flex-wrap:wrap; margin-bottom:8px; }
 input[type="search"] { padding:7px 10px; border:1px solid var(--line); border-radius:8px; background:var(--bg); color:var(--fg); font:inherit; }
 .notice { border:1px solid var(--line); background:var(--card); border-radius:8px; padding:10px 12px; margin:0 0 14px; }
+.doc pre.code { overflow:auto; padding:10px; border-radius:8px; background:var(--card); }
+.doc img { max-width:100%; height:auto; }
+.doc blockquote { margin:8px 0; padding:4px 12px; border-left:3px solid var(--line); color:var(--muted); }
 footer { color:var(--muted); font-size:12px; padding:12px 24px; border-top:1px solid var(--line); }
 """
 
@@ -181,11 +185,17 @@ def render_library(
         doi = escape(str(record.get("doi") or record.get("slug") or ""))
         title = escape(str(record.get("title") or "（无标题）"))
         has_md = bool(record.get("hasMd"))
-        open_md = (
-            f'<form class="inline" method="post" action="/do/open-md">'
-            f'<input type="hidden" name="slug" value="{slug}"><button>打开 md</button></form>'
+        read = (
+            f'<a class="inline" href="/doc/{quote(slug, safe="")}">'
+            f'<button type="button">阅读</button></a>'
             if has_md
             else '<span class="sub">无 md</span>'
+        )
+        mhtml = (
+            f'<form class="inline" method="post" action="/do/open-mhtml">'
+            f'<input type="hidden" name="slug" value="{slug}"><button>mhtml</button></form>'
+            if record.get("hasMhtml")
+            else ""
         )
         rows.append(
             f"<tr><td><code>{doi}</code></td><td>{title}</td>"
@@ -194,7 +204,7 @@ def render_library(
             f'<td class="num">{human_bytes(int(record.get("bytes") or 0))}</td>'
             f'<td class="num">{record.get("figures")}</td>'
             f"<td>{escape(str(record.get('capturedAt') or '')[:16].replace('T', ' '))}</td>"
-            f"<td>{open_md} "
+            f"<td>{read} {mhtml} "
             f'<form class="inline" method="post" action="/do/reveal">'
             f'<input type="hidden" name="path" value="{escape(str(record.get("path") or ""))}">'
             f"<button>文件夹</button></form></td></tr>"
@@ -315,6 +325,7 @@ def render_clean(
     message: str = "",
     page: int = 1,
     size: int = 20,
+    duplicates: Sequence[Mapping[str, Any]] = (),
 ) -> str:
     total = len(records)
     pages = max(1, (total + size - 1) // size)
@@ -343,20 +354,32 @@ def render_clean(
 <form method="post" action="/do/clean-select">
 <input type="hidden" name="page" value="{page}"><input type="hidden" name="size" value="{size}">
 {page_hidden}
-<table><thead><tr><th>选</th><th>DOI / 文件夹</th><th>标题</th><th class="num">占用</th></tr></thead>
-<tbody>{rows or '<tr><td colspan="4" class="hint">本地库是空的。</td></tr>'}</tbody></table>
-<div class="toolbar" style="margin-top:12px">
+<div class="toolbar" style="margin-bottom:10px">
 <button name="action" value="select-page">全选本页</button>
 <button name="action" value="select-all">全选所有（{total}）</button>
 <button name="action" value="clear">清空选择</button>
 <button name="action" value="plan" class="primary">删除选中（{chosen}）</button>
 </div>
-</form>"""
+<table><thead><tr><th>选</th><th>DOI / 文件夹</th><th>标题</th><th class="num">占用</th></tr></thead>
+<tbody>{rows or '<tr><td colspan="4" class="hint">本地库是空的。</td></tr>'}</tbody></table>
+</form>
+<h3 style="margin:22px 0 4px; font-size:14px">重复文件</h3>
+<p class="hint">同一篇的 <code>page.mhtml</code> 之前会在 <code>md/</code> 里再存一份（字节相同）。清理只删 <code>md/</code> 里的副本，正本保留。</p>
+<div class="toolbar">
+<form method="post" action="/do/dedupe-plan">
+<button class="act">清理副本（{len(list(duplicates))} 个 · {human_bytes(sum(int(item.get("bytes") or 0) for item in duplicates))}）</button>
+</form>
+</div>"""
     return _shell("清理", "local", tab, body)
 
 
 def render_confirm(
-    items: Sequence[Mapping[str, Any]], rejected: Sequence[Mapping[str, str]], total_bytes: int
+    items: Sequence[Mapping[str, Any]],
+    rejected: Sequence[Mapping[str, str]],
+    total_bytes: int,
+    action: str = "/do/clean",
+    heading: str = "确认删除",
+    note: str = "",
 ) -> str:
     listing = "".join(
         f"<tr><td><code>{escape(str(item['path']))}</code></td>"
@@ -371,17 +394,56 @@ def render_confirm(
     hidden = "".join(
         f'<input type="hidden" name="slugs" value="{escape(str(item["slug"]))}">' for item in items
     )
-    body = f"""<h2>确认删除</h2>
-<p class="hint">下面这些目录将被永久删除（不可恢复，但可以重新抓取）。</p>
+    body = f"""<h2>{escape(heading)}</h2>
+<p class="hint">下面这些路径将被永久删除（不可恢复，但可以重新抓取）。</p>
+<p class="hint">{escape(note)}</p>
 <table><thead><tr><th>绝对路径</th><th class="num">占用</th></tr></thead>
 <tbody>{listing}{refused}</tbody></table>
 <p class="hint">合计 {len(list(items))} 项 · {human_bytes(total_bytes)}。</p>
-<form method="post" action="/do/clean">
+<form method="post" action="{action}">
 {hidden}<input type="hidden" name="confirm" value="DELETE">
 <div class="toolbar"><button class="primary">确认删除 {len(list(items))} 项</button>
 <a href="/?tab=clean"><button type="button">取消</button></a></div>
 </form>"""
-    return _shell("确认删除", "cleanup", "clean", body)
+    return _shell(heading, "cleanup", "clean", body)
+
+
+def render_document(
+    title: str,
+    slug: str,
+    body_html: str,
+    source: str,
+    truncated: bool,
+    has_mhtml: bool,
+) -> str:
+    actions = [
+        f'<form class="inline" method="post" action="/do/open-md">'
+        f'<input type="hidden" name="slug" value="{escape(slug)}"><button>用默认程序打开</button></form>',
+    ]
+    if has_mhtml:
+        actions.append(
+            f'<form class="inline" method="post" action="/do/open-mhtml">'
+            f'<input type="hidden" name="slug" value="{escape(slug)}"><button>打开 mhtml</button></form>'
+        )
+    actions.append(
+        f'<form class="inline" method="post" action="/do/reveal">'
+        f'<input type="hidden" name="path" value="{escape(str(Path(source).parent.parent))}">'
+        f"<button>打开文件夹</button></form>"
+    )
+    note = (
+        '<p class="notice">内容很长，只显示前 40 万字符；完整内容用「用默认程序打开」。</p>'
+        if truncated
+        else ""
+    )
+    body = f"""<h2>{escape(title)}</h2>
+<p class="hint">{escape(source)}</p>
+<div class="toolbar">
+{"".join(actions)}
+<a href="/?tab=library"><button type="button">返回本地库</button></a>
+</div>
+{note}
+<article class="doc">{body_html}</article>"""
+    return _shell(title, "本地文献", "library", body)
 
 
 def render_notice(title: str, message: str, hint: str = "") -> str:
