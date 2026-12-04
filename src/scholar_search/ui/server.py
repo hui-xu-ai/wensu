@@ -1022,7 +1022,7 @@ def serve_ui(port: int | None = None, *, open_browser: bool = True) -> int:
             f"{_pages_dir()} 没有写权限，删除文献、保存设置都会失败。\n"
             "          目录权限本身没问题：本机实测 cmd / PowerShell / node 都能写同一目录，\n"
             f"          只有这个解释器不行——{sys.executable}\n"
-            "          换一个装了 wensu 的解释器即可（实测 D:\\Python\\Python314\\python.exe 正常），\n"
+            "          换一个装了 wensu 的解释器即可（实测系统 Python 3.14 正常），\n"
             "          或双击项目里的「启动文溯设置页.cmd」，它优先用系统 Python。",
             file=sys.stderr,
         )
