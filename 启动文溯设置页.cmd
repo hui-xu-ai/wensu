@@ -1,17 +1,28 @@
 @echo off
-rem Double-click this file to start the wensu settings page.
-rem It must be started from your own desktop session: a process launched by another
-rem program (an agent, a service) cannot delete files in the library, so cleanup there
-rem fails no matter what the page does.
+rem One double-click to see the wensu settings page.
+rem Started from your own desktop session on purpose: a process launched by another
+rem program cannot write inside the library, so its cleanup would always fail.
 setlocal
 cd /d "%~dp0"
 set TEMP=%~dp0.tmp
 set TMP=%~dp0.tmp
 if not exist "%TEMP%" mkdir "%TEMP%"
-echo Starting wensu ui ... a browser tab opens at http://127.0.0.1:19872/
-echo Keep this window open while you use the page; close it (or press Ctrl+C) to stop.
+
+set "PY=.venv\Scripts\python.exe"
+if not exist "%PY%" (
+  echo Cannot find %PY%
+  echo Run this file from the scholar-search folder.
+  pause
+  exit /b 1
+)
+
+echo ==========================================================
+echo   wensu settings page
+echo   http://127.0.0.1:19872/     ^(a browser tab opens too^)
 echo.
-".venv\Scripts\python.exe" -m scholar_search.cli ui
+echo   Keep this window open while you use the page.
+echo   Close this window to stop the page.
+echo ==========================================================
 echo.
-echo wensu ui stopped. Press any key to close this window.
-pause >nul
+start "" http://127.0.0.1:19872/
+"%PY%" -m scholar_search.cli ui --no-open
