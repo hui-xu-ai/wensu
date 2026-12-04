@@ -22,7 +22,7 @@ from pathlib import Path
 from typing import Any, ClassVar, Literal
 from urllib.parse import urlparse
 
-from .. import __version__
+from .. import __version__, library
 from ..adapters.bridge import BridgeAdapter
 from . import config
 from .cache import Cache
@@ -2627,7 +2627,7 @@ class ScholarService:
         refers to is published, once, by `_publish_page`.
         """
 
-        staged_dir = self._home_dir / "pages" / ".probe"
+        staged_dir = library.pages_root(self._home_dir) / ".probe"
         staged_dir.mkdir(parents=True, exist_ok=True)
         # Inspection left-behinds are not storage: a capture nobody published (the first look
         # that a second look replaced, the reader's own tab) is deleted as it happens, and this
@@ -2655,7 +2655,9 @@ class ScholarService:
         an answer and the cache quote when they say which bytes they describe.
         """
 
-        target = self._home_dir / "pages" / _page_slug_for(identifier, meta) / "page.mhtml"
+        target = (
+            library.pages_root(self._home_dir) / _page_slug_for(identifier, meta) / "page.mhtml"
+        )
         target.parent.mkdir(parents=True, exist_ok=True)
         digest = hashlib.sha256(staged.read_bytes()).hexdigest()
         os.replace(staged, target)

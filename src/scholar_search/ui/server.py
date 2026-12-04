@@ -692,7 +692,10 @@ def _handler_class(home: Path | None, port_holder: dict[str, int]) -> type[BaseH
             if path == "/do/capture":
                 # Only the switch that is wired to the capture path is written here; the
                 # other settings fields stay in the file untouched.
-                patch: dict[str, Any] = {"figures": str(body.get("figures") or "cdp")}
+                patch: dict[str, Any] = {
+                    "figures": str(body.get("figures") or "cdp"),
+                    "libraryRoot": str(body.get("libraryRoot") or "").strip(),
+                }
                 try:
                     settings.save(patch, base)
                 except OSError as error:

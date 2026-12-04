@@ -297,20 +297,24 @@ def render_capture(
     )
     notice = '<p class="notice">已保存，下一次 page_read 生效。</p>' if saved else ""
     warn = f'<p class="hint bad">{escape("；".join(warnings))}</p>' if warnings else ""
+    root = escape(str(values.get("libraryRoot") or ""))
     pages = escape(str(values.get("pagesRoot") or ""))
     body = f"""<h2>设置</h2>
-<p class="hint">目前只有一项真正接入抓取链路：抓图开关。它决定 <code>page_read</code> 是否带
-<code>assets</code>（需要扩展的 debugger 权限）。</p>
+<p class="hint">下面两项都真的接入抓取链路：抓图开关决定 <code>page_read</code> 是否带
+<code>assets</code>；文献目录决定新抓的文献存到哪。</p>
 {notice}{warn}
 <form method="post" action="/do/capture">
 <div class="grid">
   <div class="card"><h3>抓图</h3><select name="figures">{options}</select>
-    <div class="sub">关闭时 md 只有远程 URL；开启时把图片存到 <code>pages/&lt;DOI&gt;/assets/</code>，
+    <div class="sub">关闭时 md 只有远程 URL；开启时把图片存到 <code>&lt;文献目录&gt;/&lt;DOI&gt;/assets/</code>，
     md 里用本地路径（不额外计配额）。</div></div>
+  <div class="card"><h3>文献目录</h3>
+    <input type="text" name="libraryRoot" style="width:100%" value="{root}"
+           placeholder="{pages}">
+    <div class="sub">留空＝默认 <code>{pages}</code>；改变后只影响**新**抓取，已有文献不动。</div></div>
 </div>
 <div class="toolbar" style="margin-top:14px"><button class="primary">保存</button></div>
-</form>
-<p class="hint">文献目录：{pages}<br>要换目录请设 <code>SCHOLAR_SEARCH_HOME</code> 环境变量。</p>"""
+</form>"""
     return _shell("设置", "settings", tab, body)
 
 

@@ -20,6 +20,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
+from . import settings
 from .core.audit import AuditLog
 from .core.config import app_home
 
@@ -57,7 +58,21 @@ class Plan:
 
 
 def pages_root(home: Path | None = None) -> Path:
-    return (home or app_home()) / "pages"
+    """Where the per-DOI folders live.
+
+    `settings.libraryRoot` wins when set, so the page can move the library without an
+    environment variable. The MCP server reads the same settings file, which is what makes
+    "change it in the page" work for the next capture instead of only for the UI.
+    """
+
+    base = home or app_home()
+    try:
+        configured = settings.load(base).settings.library_root
+    except OSError:
+        configured = ""
+    if configured:
+        return Path(configured).expanduser()
+    return base / "pages"
 
 
 def _directory_bytes(path: Path) -> int:
