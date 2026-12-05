@@ -4,6 +4,20 @@ All notable changes to this project are documented here.
 Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 Versioning: [Semantic Versioning](https://semver.org/).
 
+## [0.19.3] - 2026-12-05
+
+### Fixed — 知网单次范围上限没跟上四页
+
+`cnki` 频道的 `record_range_max` 仍写着 150（三页），而 ADR 0037 已把共用页数上限提到四页，
+于是 `cnki_fetch` 请求 200 条时被拒：`channel 'cnki' reads at most 150 records per call`。
+改为 200，与 `MAX_PAGE` 一致。`records_select` 现在显式回报 `quota_charged: 0`。
+
+两渠道验收（本轮实测）：
+
+- `cnki_fetch`：fetched 200、total 1038、额度 8；`records_select` 0 配额、matched 200；
+- `wos_fetch`（导出模式）：fetched 500、`abstracts_present` **495/500**、额度 11；
+  `records_select(min_impact_factor=8, sort=impact)`：matched 90、`skipped_missing_field` 69、
+  前三条 IF 21.3 / 19.0 / 17.1，摘要 1.2–1.6 KB。
 ## [0.19.2] - 2026-12-05
 
 ### Added — 抓取与本地筛选分离（ADR 0037 第一批）

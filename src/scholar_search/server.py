@@ -1144,6 +1144,8 @@ def build_server(service: ScholarService) -> FastMCP:
         result["batch"] = batch_id
         result["meta"] = meta
         result["sorted_within"]["of_total"] = meta.get("total")
+        # Local work: say so, instead of leaving the field out and letting a caller guess.
+        result["quota_charged"] = 0
         return result
 
     @mcp.tool()

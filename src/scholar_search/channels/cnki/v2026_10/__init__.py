@@ -45,10 +45,10 @@ class CnkiChannel:
     # cache-buster and not a search term.
     volatile_url_params = plan_search.VOLATILE_URL_PARAMS
 
-    # A record range is read by turning pages: the site has no export range, and its
-    # grid holds at most 50 rows, so 150 (three pages) is the whole envelope the
-    # interaction rules allow in one call.
-    record_range_max = 150
+    # A record range is read by turning pages: the site has no export range, and its grid
+    # holds at most 50 rows. Four pages (200 records) is the envelope since ADR 0037 raised
+    # the shared page cap from three to four; the number has to match `MAX_PAGE`.
+    record_range_max = 200
     # Pages are turned from the first one, so a range has to start at record 1: reaching
     # record 501 would mean jumping to page 11, and this build turns pages, it does not
     # jump them. Asking for a later start is refused rather than silently answered with
