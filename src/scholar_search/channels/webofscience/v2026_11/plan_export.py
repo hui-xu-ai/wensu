@@ -78,23 +78,23 @@ def build_after_click(query: SearchQuery, *, today: dt.date | None = None) -> Pl
             timeout_ms=RESULT_TIMEOUT_MS,
         ),
         # Sort before exporting: a human can sort the list and then export, so the scripted run
-    # should too. `capture=False` keeps the sort clicks **without** the capture-ready wait —
-    # that wait is what used to burn five units and die at step 7/19 on this host (the export
-    # host never raises the marker). What replaces it is a wait on the result list itself,
-    # which is where a re-sort actually shows up.
-    *sort_actions(query.sort, capture=False),
-    *(
-        (
-            Action(
-                "wait_for",
-                {"selector": selectors.RESULT_READY, "state": "visible"},
-                timeout_ms=RESULT_TIMEOUT_MS,
-            ),
-            settle(jitter(600, 1_000)),
-        )
-        if query.sort != "relevance"
-        else ()
-    ),
+        # should too. `capture=False` keeps the sort clicks **without** the capture-ready wait —
+        # that wait is what used to burn five units and die at step 7/19 on this host (the export
+        # host never raises the marker). What replaces it is a wait on the result list itself,
+        # which is where a re-sort actually shows up.
+        *sort_actions(query.sort, capture=False),
+        *(
+            (
+                Action(
+                    "wait_for",
+                    {"selector": selectors.RESULT_READY, "state": "visible"},
+                    timeout_ms=RESULT_TIMEOUT_MS,
+                ),
+                settle(jitter(600, 1_000)),
+            )
+            if query.sort != "relevance"
+            else ()
+        ),
         Action("click", {"selector": selectors.EXPORT_TRIGGER}, timeout_ms=CLICK_TIMEOUT_MS),
         Action(
             "wait_for",
