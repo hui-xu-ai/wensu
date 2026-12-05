@@ -105,6 +105,11 @@ class WebOfScienceChannel:
     def parse_search(self, html: str, *, query: SearchQuery) -> SearchPage:
         return parse_records.parse(html, query=query)
 
+    def uses_export(self) -> bool:
+        """Whether the *setting* puts this search on the export path (ADR 0037)."""
+
+        return plan_search.uses_export()
+
     def parse_export(self, text: str, *, query: SearchQuery) -> SearchPage:
         """Read a BibTeX export. This is how the global host's results are obtained.
 

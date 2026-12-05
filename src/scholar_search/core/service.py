@@ -1005,6 +1005,14 @@ class ScholarService:
         """
 
         parse_export = getattr(channel, "parse_export", None)
+        # Having `parse_export` is not the same as *using* it: a channel with two ways to
+        # read declares the export parser and decides per call which one runs (ADR 0037).
+        # Without this check a capture-mode plan still demanded a downloaded file and threw
+        # the captured payload away — measured 2026-12-05: `ACTION_EXPORT_MISSING` on a plan
+        # that had already read the capture node.
+        chooser = getattr(channel, "uses_export", None)
+        if parse_export is not None and callable(chooser) and not chooser():
+            parse_export = None
         if parse_export is None:
             pages = [channel.parse_search(item, query=query) for item in _payloads(outcomes)]
             if not pages:
