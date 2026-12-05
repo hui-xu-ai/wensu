@@ -128,9 +128,17 @@ def test_three_pages_fit_and_a_fourth_is_refused() -> None:
         plan_search.build(_query(page=4))
 
 
-def test_pages_and_sort_cannot_share_one_call() -> None:
-    with pytest.raises(ChannelError):
-        plan_search.build(_query(page=2, sort="date"))
+def test_pages_and_sort_may_share_one_call() -> None:
+    """No refusal any more: the budget is a watchdog, not a feature gate (ADR 0038).
+
+    What must hold is that such a plan still fits the ceiling and the action cap — the policy
+    layer is the single place that decides.
+    """
+
+    plan = plan_search.build(_query(page=2, sort="date"))
+
+    assert sum(a.timeout_ms for a in plan.actions) <= HARD.max_plan_seconds * 1000
+    assert len(plan.actions) <= HARD.max_actions_per_plan
 
 
 def test_plan_costs_four_network_actions() -> None:

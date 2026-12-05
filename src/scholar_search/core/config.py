@@ -98,7 +98,12 @@ class HardLimits:
     #
     # It stays a ceiling: a plan still cannot declare more than this, which is what
     # stops a channel from asking a tab to sit for an unbounded time.
-    max_plan_seconds: int = 200
+    # An absolute ceiling, not a feature gate: it exists so a runaway plan cannot leave a tab
+    # waiting for hours. It is a sum of worst-case timeouts, so a legitimate plan (sort + two
+    # page turns) can exceed a tight number without anything being wrong — which is why it was
+    # raised to 600 s and the channel-level refusals that used it as a reason were removed
+    # (ADR 0038).
+    max_plan_seconds: int = 600
 
 
 HARD = HardLimits()

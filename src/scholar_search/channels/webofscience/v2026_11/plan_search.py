@@ -335,12 +335,9 @@ def build_after_click(query: SearchQuery) -> Plan:
             )
         return plan_export.build_after_click(query)
 
-    if query.page > 1 and query.sort != "relevance":
-        raise ChannelError(
-            "page turns and an explicit sort cannot share one call: sorting costs two "
-            "clicks, each page costs two more actions, and together they exceed the "
-            "kernel's 120 s plan budget"
-        )
+    # Page turns and an explicit sort may share a call: the refusal that used to live here
+    # cited a budget that is a watchdog, not a feature gate (ADR 0038). The policy layer still
+    # refuses a plan whose worst-case sum exceeds the ceiling, which is the honest check.
     _reject_too_many_pages(query)
 
     actions: list[Action] = [
@@ -362,12 +359,9 @@ def build_after_click(query: SearchQuery) -> Plan:
 def build(query: SearchQuery, *, today: dt.date | None = None) -> Plan:
     """The whole search in one plan. Kept for callers that cannot split it."""
 
-    if query.page > 1 and query.sort != "relevance":
-        raise ChannelError(
-            "page turns and an explicit sort cannot share one call: sorting costs two "
-            "clicks, each page costs two more actions, and together they exceed the "
-            "kernel's 120 s plan budget"
-        )
+    # Page turns and an explicit sort may share a call: the refusal that used to live here
+    # cited a budget that is a watchdog, not a feature gate (ADR 0038). The policy layer still
+    # refuses a plan whose worst-case sum exceeds the ceiling, which is the honest check.
     # Kept in one place: `build_after_click` enforces the same cap, and two copies of
     # this check meant raising the limit in one spot left the other refusing.
     _reject_too_many_pages(query)
