@@ -1753,10 +1753,24 @@ async function onHostMessage(message, channel) {
         matcher = /\.bib$/i;
       }
       const began = Date.now();
+      // 这一次查询最多等 ~13 秒（在内核 15 秒上限内），期间每 500 ms 看一次：
+      // 既不会占满长连接，也不会把 12 次轮询压缩成 12 秒的空转。
+      const perCall = Math.max(2_000, Math.min(Number((params && params.timeout_ms) || 15_000), 15_000) - 2_000);
+      const checkUntil = began + perCall;
       const startedAfter = new Date(Math.max(0, since - 2_000)).toISOString();
-      const items = await chrome.downloads
+      let items = await chrome.downloads
         .search({ startedAfter, limit: 25, orderBy: ["-startTime"] })
         .catch(() => []);
+      while (Date.now() < checkUntil) {
+        const settledNow = items.some(
+          (item) => matcher.test(item.filename || "") && item.state !== "in_progress",
+        );
+        if (settledNow) break;
+        await new Promise((resolve) => setTimeout(resolve, 500));
+        items = await chrome.downloads
+          .search({ startedAfter, limit: 25, orderBy: ["-startTime"] })
+          .catch(() => []);
+      }
       const fresh = items.filter((item) => matcher.test(item.filename || ""));
       const broken = fresh.find((item) => item.state === "interrupted");
       if (broken) {
