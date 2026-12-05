@@ -812,17 +812,8 @@ class ScholarService:
                 )
         key = _key("search", spec, _site_signature(channel, query))
 
-        cached = self._cache.get(key)
-        if cached is not None:
-            # A cache hit sends nothing to the site, so a cooldown should not hide
-            # it: the cooldown exists to stop traffic, not to withhold data already
-            # retrieved. Checking readiness first made it do the latter.
-            #
-            # The cached page is the site's raw answer, so the caller's own view —
-            # sort, filters, limit, abstract — is applied here, at no cost.
-            stored = _page_from(cached)
-            if _cache_can_answer(stored, query):
-                return replace(_present(stored, query), cache_hit=True)
+        # 不读检索缓存：按检索式缓存会把旧题录当新答案，而且排序等参数不在键里
+        # （2026-12-05 实测：改 order 后额度 0、记录与上次完全相同）。
 
         self._ensure_ready()
 
@@ -1154,18 +1145,13 @@ class ScholarService:
         spec, impl = self._resolve(channel)
         if "journal" not in spec.manifest.capabilities:
             raise ChannelError(f"channel {channel!r} does not support journal listings")
-        key = _key("journal", spec, {"issn": issn, "year": year, "issue": issue})
 
-        cached = self._cache.get(key)
-        if cached is not None:
-            return _page_from(cached)
-
+        # 期刊目录同样不缓存：它也是"按请求"的，会随站点更新而过期。
         plan = impl.plan_journal(issn=issn, year=year, issue=issue)
         with self._browser_transaction():
             page = impl.parse_journal(
                 _html(self._run(plan, spec)), issn=issn, year=year, issue=issue
             )
-        self._cache.set(key, _page_to(page))
         result: SearchPage = page
         return result
 
