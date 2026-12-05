@@ -12,7 +12,7 @@ MAX_TIMEOUT_MS = 15_000
 # A click that waits for a file is the one action allowed past the 15 s ceiling: Web of
 # Science will carry 1000 records in one export, and the file takes longer than that to
 # arrive (ADR 0024). Everything else stays at MAX_TIMEOUT_MS.
-MAX_DOWNLOAD_TIMEOUT_MS = 60_000
+MAX_DOWNLOAD_TIMEOUT_MS = 120_000  # 官方上限约两分钟；500 条约 30–60 s
 # How much text one `type` action may carry.
 #
 # This is not a human-typing budget — `humanType` assigns `element.value` in a single
