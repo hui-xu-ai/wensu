@@ -710,13 +710,13 @@ function connect() {
       const error = chrome.runtime.lastError;
       const text = String((error && error.message) || "");
       if (/not found|not registered|forbidden|access/i.test(text)) {
-        reconnectDelayMs = Math.min(reconnectDelayMs * 2, 60_000);
+        reconnectDelayMs = Math.min(reconnectDelayMs * 2, 2_000);
       }
       setTimeout(connect, reconnectDelayMs);
     });
   } catch (error) {
     port = null;
-    reconnectDelayMs = Math.min(reconnectDelayMs * 2, 60_000);
+    reconnectDelayMs = Math.min(reconnectDelayMs * 2, 2_000);
     setTimeout(connect, reconnectDelayMs);
   }
 }
