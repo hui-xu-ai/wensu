@@ -4,6 +4,18 @@ All notable changes to this project are documented here.
 Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 Versioning: [Semantic Versioning](https://semver.org/).
 
+## [0.19.13] - 2026-12-05
+
+### Fixed — Linux 上的类型检查：`ctypes.windll` 只在 Windows 存在
+
+CI 的 Ubuntu 任务在 0.19.12 上 mypy 报 3 个错（`hostproc.py:49`、`ui/server.py:149/153`）。改成
+`getattr(ctypes, "windll", None)`，非 Windows 走原有兜底分支；运行期行为不变。
+
+### Changed — 发布工作流先跑门禁
+
+`release.yml` 新增 `gate` 任务（ruff / format / mypy / pytest），`publish-pypi` 依赖它。此前 tag 触发
+发布不等 `ci`，出现过"CI 红着也发出去了"（0.19.12 就是这样）。
+
 ## [0.19.12] - 2026-12-05
 
 ### Fixed — `await_artifact` 每次查询内部最多等 13 秒
@@ -1313,7 +1325,8 @@ SCHOLAR_SEARCH_BROWSER_STATE 覆盖），status.browser_busy 探同一把锁。
 ### Fixed — 0.14.36 与 0.14.37 发布的 worker 里没有窗口聚焦
 
 那一版我只改了工作区的 xtension/background-*.js，没有 git add：tag 里没有这份改动，CI 从 tag
-构建，于是两个已发行版本的 worker 仍只设 state: "maximized"。本地 elease-check 的 ssets 门
+构建，于是两个已发行版本的 worker 仍只设 state: "maximized"。本地 
+elease-check 的 ssets 门
 只校验"引用的文件存在"，而本地 wheel 读的是工作区——两边都看不见这个差异。
 
 本版把改动真正入库，并新增一道门 committed：**发行前先提交，门会比对 xtension/、src/、
@@ -1329,7 +1342,8 @@ page_read 一次调用跑完整个计划，所以拿到 	imeout 的调用方没�
 （P5 验收原话）。status 现在报两个字段，都不发浏览器动作：
 
 * rowser_busy — 用现有的 state/browser.lock 非阻塞试取：取不到就说明有读取正在进行；
-* last_job — state/last-job.json，记录 job_id/	erminal/stage/eason/doi/publisher/
+* last_job — state/last-job.json，记录 job_id/	erminal/stage/
+eason/doi/publisher/
   quota_charged/capture_sha256 与 inished_at，rief 与完整回包都带。
 
 ### Fixed — 落点与预热的两处口径
