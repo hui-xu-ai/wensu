@@ -372,6 +372,7 @@ def render_capture(
   <div class="card"><h3>检索方式</h3><select name="wosMode">{mode_options}</select>
     <div class="sub">导出 BibTeX：单次最多 500 条，逐批续取；影响因子取自本地 JCR 库。
     直接抓取：单次最多 4 页、200 条；影响因子取自站点显示值。
+    导出最多等待约两分半（每 15 秒检查一次下载状态，成功以文件落地为准）。
     两种方式都返回摘要。两种方式都可先按站点排序再读取（多 2 次额度）；影响因子：导出模式取自本地 JCR 库，抓取模式取自站点显示值。</div></div>
   <div class="card"><h3>抓取量</h3>
     <label class="sub">单批条数（导出模式，100–500）<input type="number" name="fetchPerBatch"
