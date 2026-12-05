@@ -4,6 +4,17 @@ All notable changes to this project are documented here.
 Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 Versioning: [Semantic Versioning](https://semver.org/).
 
+## [0.19.9] - 2026-12-05
+
+### Fixed — 导出等待与点击超时混在一起，500 条被误判成"没有文件"
+
+实测：同样检索，单批 500 条两次报 `ACTION_EXPORT_MISSING`（"导出点击没有产生文件"），单批 100 条
+秒成。原因不是按钮点不到，而是**站点在服务端生成导出文件很慢**，而"等下载"的上限被绑定在
+55 秒的点击动作上，文件还在下载就被判失败（官方上限约两分钟）。
+
+现在两者分离：`EXPORT_TIMEOUT_MS` 提高到 **120 000** 并写入动作的 `params`（扩展的
+`downloadBudget` 读它，封顶同步放到 120 s），动作自身的 `timeout_ms` 改用 `CLICK_TIMEOUT_MS`，
+仍在单动作 15 秒上限内。点击立即返回，随后最多等 120 秒取文件。
 ## [0.19.8] - 2026-12-05
 
 ### Fixed — 检索输入框等待 8 秒卡在实测边缘，导致慢加载被误判失败
