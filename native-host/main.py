@@ -165,7 +165,7 @@ def serve_client(
                 continue
             # 60 s fits a click that waits for a 1000-record export file (ADR 0024); every
             # other action is still capped at 15 s by the kernel and the params validator.
-            if not 0 < timeout_ms <= 60_000:
+            if not 0 < timeout_ms <= 120_000:  # 等下载（expect_download）可由内核声明到 120 s，官方上限约两分钟
                 connection.sendall(b'{"ok":false,"error":"policy.deadline"}\n')
                 continue
             if not isinstance(action, str) or not isinstance(params, dict):
