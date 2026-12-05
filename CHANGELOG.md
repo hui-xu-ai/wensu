@@ -4,6 +4,29 @@ All notable changes to this project are documented here.
 Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 Versioning: [Semantic Versioning](https://semver.org/).
 
+## [0.19.6] - 2026-12-05
+
+### Changed — 计划预算改为绝对兜底（ADR 0038）
+
+- `max_plan_seconds` 200 → **600**，定位为"防止失控计划"的绝对上限，不再当功能闸门；
+- 删除 Web of Science 中两处「翻页 + 排序」拒绝（引用的是注释里的旧值 120 s）；互斥交给策略层
+  按实际求和单点判断；导出路径"范围 vs 翻页"的互斥保留（接口事实）；
+- 契约测试改为断言该组合可以构造，且落在上限与动作数之内。
+
+### Added — 导出路径支持站点排序
+
+排序点击照做，等待对象换成结果列表本身（`RESULT_READY`）——原先 `capture=True` 会等待抓取节点，
+而导出宿主从不产生该节点，必然超时（历史记录：第 7/19 步、5 次额度）。现在"先排序再导出"可用。
+
+### Fixed — 报价表补上抓取模式的翻页成本
+
+`ACTION_COST` 新增 `page_turn_capture.webofscience = 6`（实测：抓取模式翻一页 = 6 个网络动作）；
+导出模式仍为 `None`，因为它读一个范围、拒绝翻页。新增测试从计划推导该数字。
+
+### Docs
+`scholar-search` 技能按当前工具面重写（抓取 / 本地筛选两段、摘要与影响因子来源、三层收窄）；
+`docs/incidents.md` 补记预算被当功能闸门的经过与教训；设置页补"两种方式都返回摘要、抓取可站点
+排序、导出先排序再导出"。
 ## [0.19.5] - 2026-12-05
 
 ### Fixed — 工具页仍列着已下线的三个开关
