@@ -85,7 +85,8 @@ class HardLimits:
     # it issues no request (the extension only polls the tab title, ADR 0027), and a passive
     # Cloudflare interstitial needs more than 15 s on a cold profile (measured 2026-12-03).
     max_gate_wait_ms: int = 30_000
-    max_download_ms: int = 60_000
+    # 等下载是唯一需要长超时的动作（站点服务端生成文件，实测 500 条约 30–60 s，官方上限约两分钟）。
+    max_download_ms: int = 120_000
     # Wall-clock ceiling for one plan, checked as the sum of every action's declared
     # timeout *before* the plan runs.
     #

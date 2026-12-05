@@ -146,9 +146,9 @@ def build_after_click(query: SearchQuery, *, today: dt.date | None = None) -> Pl
                 "expect_download": True,
                 "timeout_ms": EXPORT_TIMEOUT_MS,
             },
-            # The click itself returns in a second or two; the 120 s lives in the params
-            # budget the extension reads, so the plan stays inside the 15 s action cap.
-            timeout_ms=CLICK_TIMEOUT_MS,
+            # 等下载：策略层对带 expect_download 的点击放宽到 max_download_ms（120 s），
+            # 其余动作仍是 15 s，所以这里可以直接用导出预算。
+            timeout_ms=EXPORT_TIMEOUT_MS,
         ),
     ]
     # Every action here drives controls on a page that is already open: the dialog answers
