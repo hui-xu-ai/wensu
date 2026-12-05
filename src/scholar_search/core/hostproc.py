@@ -46,7 +46,8 @@ def _win32() -> Any:
 
     if os.name != "nt":
         return None
-    return ctypes.windll
+    # windll 只存在于 Windows：用 getattr 取，Linux 上 mypy 与 import 都不会报错。
+    return getattr(ctypes, "windll", None)
 
 
 def image_path(pid: int) -> str | None:
