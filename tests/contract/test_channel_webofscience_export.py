@@ -47,10 +47,18 @@ def test_the_export_chain_is_wired_in_the_order_the_site_reveals_it() -> None:
 
 def test_only_the_last_click_asks_for_the_file() -> None:
     tail = plan_search.build_after_click(_query())
-    confirm = tail.actions[-1]
+    # 形态变了（ADR 0041）：确认点击只负责点，秒回；等文件交给后面的只读动作。
+    confirm = tail.actions[-2]
+    waiter = tail.actions[-1]
+    assert confirm.verb == "click"
     assert confirm.params.get("selector") == selectors.EXPORT_CONFIRM
-    assert confirm.params.get("expect_download") is True
-    assert sum(1 for a in tail.actions if a.params.get("expect_download")) == 1
+    assert "expect_download" not in confirm.params
+    assert waiter.verb == "await_artifact"
+    assert int(waiter.params["timeout_ms"]) <= HARD.max_download_wait_ms
+    assert isinstance(waiter.params["since_ms"], int) and waiter.params["since_ms"] > 0
+    assert waiter.params["match"] == r"\.bib$"
+    # 旧语义必须彻底消失：不再有任何动作声明 expect_download。
+    assert not any(a.params.get("expect_download") for a in tail.actions)
 
 
 def test_the_dialog_default_is_overridden_on_purpose() -> None:
@@ -73,8 +81,9 @@ def test_the_export_plan_fits_the_budget_and_the_verb_set() -> None:
     total = sum(a.timeout_ms for a in (*head.actions, *tail.actions))
     assert total <= HARD.max_plan_seconds * 1000
     assert {a.verb for a in (*head.actions, *tail.actions)} <= NETWORK_VERBS | {
-        "sleep",
         "wait_for",
+        "sleep",
+        "await_artifact",
     }
 
 

@@ -97,5 +97,9 @@ def test_the_export_chain_is_intact() -> None:
         selectors.EXPORT_CONTENT_FULL,
         selectors.EXPORT_CONFIRM,
     ]
-    confirm = plan.actions[-1]
-    assert (confirm.params or {}).get("expect_download") is True
+    confirm = plan.actions[-2]
+    waiter = plan.actions[-1]
+    # ADR 0041：确认点击不再等文件，等文件的是紧随其后的只读动作。
+    assert (confirm.params or {}).get("selector") == selectors.EXPORT_CONFIRM
+    assert "expect_download" not in (confirm.params or {})
+    assert waiter.verb == "await_artifact"
