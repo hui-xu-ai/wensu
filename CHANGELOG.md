@@ -4,6 +4,22 @@ All notable changes to this project are documented here.
 Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 Versioning: [Semantic Versioning](https://semver.org/).
 
+## [0.19.11] - 2026-12-05
+
+### Added — 新只读动词 `await_artifact`：把"等文件"从点击里拿出来（ADR 0041）
+
+导出确认点击只负责点（秒回），随后由 `await_artifact` 等文件落地。它是只读动作：查
+`chrome.downloads`，不发起任何请求，不消耗配额。
+
+- **单一上限**：`HARD.max_download_wait_ms = 180_000`（3 分钟兜底），其余动作仍是 15 秒；
+  删除 `max_download_ms`、`MAX_DOWNLOAD_TIMEOUT_MS` 与 `expect_download` 整套语义；
+- **失败由动作自身判定**：`complete`（返回绝对路径与字节数）/ `interrupted`（返回浏览器错误码）/
+  `rejected`（点击后 20 秒无新下载且页面有报错文案）/ `timeout`（仅兜底）；
+- 扩展侧自带 MV3 保活；`since_ms` 由扩展在执行时取，计划因此保持可复现。
+
+### Fixed — 导出尾部回到干净起点后重建
+
+导出相关文件回滚到 0.19.7 再重写，避免带着一串互不协调的临时上限。
 ## [0.19.9] - 2026-12-05
 
 ### Fixed — 导出等待与点击超时混在一起，500 条被误判成"没有文件"
