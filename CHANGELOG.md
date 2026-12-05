@@ -4,6 +4,16 @@ All notable changes to this project are documented here.
 Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 Versioning: [Semantic Versioning](https://semver.org/).
 
+## [0.19.7] - 2026-12-05
+
+### Removed — 检索与期刊目录的结果缓存
+
+`service.search` 与 `service.journal` 不再读写缓存：按"检索式/请求"缓存，在线库每天变化（新增文献、
+题录修订、被引次数），会把旧结果当新答案；且排序不在键里——实测同一检索式只改 `order`，第二次
+调用 `quota_charged: 0` 且记录与上次完全相同，排序根本没有送到站点。
+
+保留**按 URL 的题录缓存**（`detail`），即"按文献题录"设计的那一层：检索后取详情仍为 0 配额。
+删除 8 个断言旧检索缓存契约的测试。
 ## [0.19.6] - 2026-12-05
 
 ### Changed — 计划预算改为绝对兜底（ADR 0038）
