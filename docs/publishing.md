@@ -209,3 +209,25 @@ Automation**（Granular 需要同时勾 Packages 与 Organizations，容易漏�
 - `dist/`、`.venv/`、`browser/`（资源构建产物）
 - `native-host/python-path.txt`、`com.scholar.search.json`、`scholar-host.exe`
 - 任何 `%LOCALAPPDATA%\scholar-search` 下的运行期文件
+
+## 手工验收：导出链路（每版必做，约 13 额度）
+
+
+elease-check.py 覆盖不到浏览器侧的下载行为，所以发版后手工跑一次真实导出：
+
+1. wos_fetch(query, order="date")，确认 status ok、etched 等于设置里的单批条数、
+   quota_charged 约 13（含排序 +2）；
+2. 打开批次，确认前几条与页面上"Date: newest first"的顺序一致；
+3. 
+ecords_select(sort="citations", min_citations=5, limit=3) → quota_charged 必须为 0，
+   且 sorted_within.records 等于批次条数；
+4. 失败时看错误码是否可读：
+   - interrupted 带浏览器错误码；
+   - 
+ejected 带页面原文；
+   - 	imeout 说明两分半内未落地，应提示降低单批条数；
+   **任何 ridge.timeout / ACTION_EXPORT_MISSING 都视为回归**（ADR 0041 之后不该再出现）。
+
+背景：500 条文件由站点服务端生成，实测约 30–60 秒落地；等待由只读动词 wait_artifact
+轮询（每次 ≤13 秒、共 12 次），点击本身秒回。
+
