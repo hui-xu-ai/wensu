@@ -6,7 +6,7 @@
   "tools": [
     {
       "name": "search",
-      "description": "Search a channel for bibliographic records. Read-only.\n\nThe local library is consulted first: a query naming a DOI already under `pages/`\nor a title fragment matching a stored title is answered from disk\n(`source: \"local\"`, 0 quota). Pass `force_network: true` to search the site anyway.\n\n`channel`: \"cnki\" (Chinese) or \"webofscience\" (English; accepts a WoS expression\nsuch as `TS=(ionic AND actuator) AND PY=(2021-2026)`).\n\nChanging `query` / `channel` / `site_sort` / `page` / `year_from` / `year_to` /\n`exclude_ut` costs a fetch; `limit`, `include_abstract`, `sort_by`, `min_citations`,\n`min_impact_factor`, `sources_only` and `fields` only re-shape the page already in\nhand and are free. `count_only` answers \"does this query match anything\" for one\nsmall payload.\n\nRead `total` / `fetched` / `returned` together: `total` is the site's count before\nthis tool's own filters, `fetched` is what the capture held, `returned` is what\nthis answer carries. `truncated: null` means the channel cannot say.\n\nMore records: `exclude_ut` on Web of Science (pass the UT values you already have),\n`page` on CNKI. Parameter-by-parameter detail lives in the bundled `scholar-search`\nskill.",
+      "description": "Search a channel for bibliographic records. Read-only.\n\nThe local library is consulted first: a query naming a DOI already under `pages/` or a\ntitle fragment matching a stored title is answered from disk (`source: \"local\"`, 0\nquota). Pass `force_network: true` to search the site anyway.\n\n`channel`: \"cnki\" (Chinese) or \"webofscience\" (English; accepts a WoS expression such\nas `TS=(ionic AND actuator) AND PY=(2021-2026)`).\n\n**How much is read from the site is a setting, not a parameter.** Web of Science reads\none batch of records (default 500, capped at 5000 per query) and is then filtered\nlocally; the Chinese channel pages the result list (default 4 pages, 200 records).\nWhich path runs — an export file or the paged list — is also a setting, because it\nchanges where impact factors come from. The answer reports `mode`, `fetched`,\n`fetch_limit` and `fetch_cap_reached`; when a cap is hit, `next` says what to do.\n\nRead `total` / `fetched` / `returned` together: `total` is the site's count before this\ntool's own filters, `fetched` is what was actually retrieved, `returned` is what this\nanswer carries. `truncated: null` means the channel cannot say.\n\nEverything after the fetch — `sort`, `limit`, `include_abstract`, `fields`,\n`min_citations`, `min_impact_factor` — runs locally on records already in hand and\ncosts nothing. Parameter detail lives in the bundled `scholar-search` skill.",
       "inputSchema": {
         "properties": {
           "query": {
@@ -17,24 +17,6 @@
             "default": "cnki",
             "title": "Channel",
             "type": "string"
-          },
-          "sort": {
-            "default": "relevance",
-            "enum": [
-              "relevance",
-              "date",
-              "citation"
-            ],
-            "title": "Sort",
-            "type": "string"
-          },
-          "page": {
-            "default": 1,
-            "description": "Page of the site's own result list. **Reach for `exclude_ut` first on Web of Science** — see below. Use `page` when a channel has no exclusion field (CNKI), or when you need a few more records and the query is already narrow. Each turn re-submits the search and opens the next page, so it is not a way to walk a large result set.",
-            "maximum": 3,
-            "minimum": 1,
-            "title": "Page",
-            "type": "integer"
           },
           "year_from": {
             "anyOf": [
@@ -60,20 +42,15 @@
             "default": null,
             "title": "Year To"
           },
-          "source_types": {
-            "anyOf": [
-              {
-                "items": {
-                  "type": "string"
-                },
-                "type": "array"
-              },
-              {
-                "type": "null"
-              }
+          "sort": {
+            "default": "relevance",
+            "enum": [
+              "relevance",
+              "date",
+              "citation"
             ],
-            "default": null,
-            "title": "Source Types"
+            "title": "Sort",
+            "type": "string"
           },
           "limit": {
             "default": 20,
@@ -87,135 +64,6 @@
             "default": false,
             "title": "Include Abstract",
             "type": "boolean"
-          },
-          "sort_by": {
-            "default": "none",
-            "enum": [
-              "none",
-              "citations",
-              "year"
-            ],
-            "title": "Sort By",
-            "type": "string"
-          },
-          "min_citations": {
-            "anyOf": [
-              {
-                "minimum": 0,
-                "type": "integer"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "default": null,
-            "title": "Min Citations"
-          },
-          "sources_only": {
-            "anyOf": [
-              {
-                "items": {
-                  "type": "string"
-                },
-                "type": "array"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "default": null,
-            "title": "Sources Only"
-          },
-          "min_impact_factor": {
-            "anyOf": [
-              {
-                "minimum": 0,
-                "type": "number"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "default": null,
-            "title": "Min Impact Factor"
-          },
-          "site_sort": {
-            "anyOf": [
-              {
-                "enum": [
-                  "relevance",
-                  "date",
-                  "citation"
-                ],
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "default": null,
-            "title": "Site Sort"
-          },
-          "local_sort": {
-            "anyOf": [
-              {
-                "enum": [
-                  "none",
-                  "citations",
-                  "year"
-                ],
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "default": null,
-            "title": "Local Sort"
-          },
-          "exclude_ut": {
-            "anyOf": [
-              {
-                "items": {
-                  "type": "string"
-                },
-                "type": "array"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "default": null,
-            "description": "UT values to hide (Web of Science). The way to get more records on that channel; `page` is the CNKI equivalent.",
-            "title": "Exclude Ut"
-          },
-          "records_from": {
-            "anyOf": [
-              {
-                "minimum": 1,
-                "type": "integer"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "default": null,
-            "description": "Read a range out of one export (1-based, 1000 max per call). Mutually exclusive with `page`; `total` stays null for a range read.",
-            "title": "Records From"
-          },
-          "records_to": {
-            "anyOf": [
-              {
-                "minimum": 1,
-                "type": "integer"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "default": null,
-            "description": "Last record of the range; defaults to `records_from`.",
-            "title": "Records To"
           },
           "fields": {
             "anyOf": [
@@ -234,10 +82,31 @@
             "description": "Project records to these keys (`url` and the quota pair are kept).",
             "title": "Fields"
           },
-          "count_only": {
-            "default": false,
-            "title": "Count Only",
-            "type": "boolean"
+          "min_citations": {
+            "anyOf": [
+              {
+                "minimum": 0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Min Citations"
+          },
+          "min_impact_factor": {
+            "anyOf": [
+              {
+                "minimum": 0,
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Min Impact Factor"
           },
           "force_network": {
             "default": false,

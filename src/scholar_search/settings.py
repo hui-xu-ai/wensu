@@ -61,6 +61,12 @@ class Settings:
     settle_ms: int = 800
     library_root: str = ""
     keep_history: bool = True
+    # Search behaviour the tool surface deliberately does not expose (ADR 0037): the
+    # caller states the task, the settings decide whether to read the site through an
+    # export file or by paging, and how much of it to read per call.
+    wos_mode: str = "export"
+    fetch_per_batch: int = 500
+    capture_pages: int = 4
 
     def as_dict(self) -> dict[str, Any]:
         return {
@@ -70,6 +76,9 @@ class Settings:
             "settleMs": self.settle_ms,
             "libraryRoot": self.library_root,
             "keepHistory": self.keep_history,
+            "wosMode": self.wos_mode,
+            "fetchPerBatch": self.fetch_per_batch,
+            "capturePages": self.capture_pages,
         }
 
 
@@ -99,6 +108,37 @@ def _as_int(value: Any, default: int, low: int, high: int, name: str, warnings: 
     if value < low or value > high:
         clamped = max(low, min(high, value))
         warnings.append(f"{name} 超出范围 {low}–{high}，已收窄到 {clamped}")
+        return clamped
+    return value
+
+
+def _as_choice(
+    value: object, default: str, allowed: set[str], name: str, warnings: list[str]
+) -> str:
+    """A string setting with a closed set of values; anything else falls back and warns."""
+
+    if value is None:
+        return default
+    if isinstance(value, str) and value in allowed:
+        return value
+    warnings.append(f"{name} 必须是 {'/'.join(sorted(allowed))} 之一，已回落到 {default}")
+    return default
+
+
+def _as_range(
+    value: object, default: int, span: tuple[int, int], name: str, warnings: list[str]
+) -> int:
+    """An integer setting held inside `span`; out-of-range values are clamped, not rejected."""
+
+    if value is None:
+        return default
+    if isinstance(value, bool) or not isinstance(value, int):
+        warnings.append(f"{name} 必须是整数，已回落到 {default}")
+        return default
+    low, high = span
+    if value < low or value > high:
+        clamped = min(max(value, low), high)
+        warnings.append(f"{name} 超出 {low}–{high}，已调整为 {clamped}")
         return clamped
     return value
 
@@ -151,6 +191,19 @@ def parse(payload: Mapping[str, Any]) -> tuple[Settings, list[str]]:
             library_root=library_root,
             keep_history=_as_bool(
                 payload.get("keepHistory"), DEFAULT.keep_history, "keepHistory", warnings
+            ),
+            wos_mode=_as_choice(
+                payload.get("wosMode"), DEFAULT.wos_mode, {"export", "capture"}, "wosMode", warnings
+            ),
+            fetch_per_batch=_as_range(
+                payload.get("fetchPerBatch"),
+                DEFAULT.fetch_per_batch,
+                (100, 500),
+                "fetchPerBatch",
+                warnings,
+            ),
+            capture_pages=_as_range(
+                payload.get("capturePages"), DEFAULT.capture_pages, (1, 4), "capturePages", warnings
             ),
         ),
         warnings,

@@ -113,7 +113,7 @@ class Plan:
 # `SearchQuery.validate` cannot disagree: the schema used to advertise no bounds at
 # all, so a caller only discovered the range by failing a call.
 MIN_PAGE = 1
-MAX_PAGE = 3
+MAX_PAGE = 4
 MAX_LIMIT = 50
 
 # How many identifiers one call may exclude. The user has run expressions carrying

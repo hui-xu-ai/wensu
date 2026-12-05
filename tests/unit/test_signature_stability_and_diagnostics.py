@@ -38,7 +38,9 @@ MIRROR_HOST = "https://webofscience.clarivate.cn/wos/woscc/advanced-search"
 
 @pytest.fixture(autouse=True)
 def _capture_path(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(wos_plan, "ADVANCED_SEARCH", MIRROR_HOST)
+    """Select the paged path the way a user does now: through the setting (ADR 0037)."""
+
+    monkeypatch.setattr(wos_plan, "uses_export", lambda: False)
 
 
 def _signature(channel, **kwargs):  # type: ignore[no-untyped-def]

@@ -4,6 +4,35 @@ All notable changes to this project are documented here.
 Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 Versioning: [Semantic Versioning](https://semver.org/).
 
+## [0.19.0] - 2026-12-05
+
+### Changed — 检索方式与抓取量改为设置项，`search` 参数从 21 个降到 11 个（ADR 0037）
+
+WoS 的两条检索路径（导出 BibTeX / 直接抓取）此前靠域名硬编码分流，而抓多少、怎么排序、用哪种
+排序层级全都暴露成工具参数——调用方读不到站点限制，只能猜；schema 与描述因此占了约 1,320
+tokens 的常驻前缀。
+
+- **新增设置**（GUI「设置」页可调，MCP 与界面读同一份 `settings.json`）：
+  `wosMode`（`export` 默认 / `capture`）、`fetchPerBatch`（100–500，默认 500）、
+  `capturePages`（1–4，默认 4）。同一检索式的累计读取上限固定 **5000** 条，记录在
+  `state/fetch-ledger.json`，避免连续导出被站点判定为批量抓取。
+- `uses_export()` 改为读设置，域名判断删除；抓取模式与导出模式在任意受支持域名下都可选。
+- `search` 移除 `page` / `records_from` / `records_to` / `count_only` / `sort_by` /
+  `local_sort` / `site_sort` / `exclude_ut` / `source_types` / `sources_only`；保留一个
+  `sort`，导出路径在本地排序（站点排序在该路径上会显著提高失败率），抓取路径仍点站点排序。
+- 响应新增 `mode`、`fetch_limit`、`fetch_total`、`fetch_total_cap`、`fetch_cap_reached`，
+  触到上限时 `next` 直接给出可转述的说明。
+- 翻页上限 3 → **4 页**（`MAX_PAGE`，两渠道共用）：CNKI 与 WoS 抓取路径同为 4 页 / 200 条。
+
+实测：`fetchPerBatch=400, capturePages=3, wosMode=capture` 保存后
+`_fetch_limits()` 返回 `{"mode": "capture", "batch": 150, "pages": 3, "total_cap": 5000}`；
+`search` schema+ 描述 **1,321 → 863 tokens**。
+
+### Changed — 界面文案统一为简洁、客观、正式的写法
+
+去掉口语与实现细节：`卖个关子没用`、`真的接入抓取链路`、`能落盘`、`记不住就用快捷方式`、
+`40 万字符` 等 14 处改为陈述式表述；`技能…**不产生常驻开销**` 中未被渲染的 Markdown 星号
+一并修正。
 ## [0.18.5] - 2026-12-05
 
 ### Fixed — 浏览器占着宿主时 `wensu setup` 直接崩（WinError 5 / 32）

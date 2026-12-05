@@ -10,7 +10,7 @@ from mcp.server.fastmcp import FastMCP
 from pydantic import Field
 
 from . import __version__, library, settings
-from .core.contracts import MAX_LIMIT, MAX_PAGE, MIN_PAGE, Record, SearchQuery
+from .core.contracts import MAX_LIMIT, MAX_PAGE, MAX_RECORDS, MIN_PAGE, Record, SearchQuery
 from .core.errors import (
     ActionError,
     BridgeError,
@@ -23,6 +23,7 @@ from .core.errors import (
     ScholarSearchError,
 )
 from .core.export import record_from_payload
+from .core.fetchledger import MAX_FETCH_TOTAL, charge
 from .core.service import ScholarService, normalise_doi
 from .settings import enabled_tool_names
 
@@ -370,6 +371,29 @@ def _assets_enabled(requested: bool | None) -> bool:
     return settings.load().settings.figures == "cdp"
 
 
+def _fetch_limits() -> dict[str, int | str]:
+    """How much this call may read, from the settings (ADR 0037).
+
+    `batch` is the per-call record ceiling: the export path asks the site for one file of at
+    most `fetchPerBatch` records (500 is the ceiling that downloads reliably), the paged path
+    reads `capturePages` pages of 50. `total_cap` bounds one query's cumulative reading.
+    """
+
+    try:
+        loaded = settings.load().settings
+    except OSError:
+        loaded = settings.DEFAULT
+    pages = max(1, min(4, loaded.capture_pages))
+    export = loaded.wos_mode != "capture"
+    batch = max(100, min(MAX_RECORDS, loaded.fetch_per_batch)) if export else pages * 50
+    return {
+        "mode": "export" if export else "capture",
+        "batch": batch,
+        "pages": pages,
+        "total_cap": MAX_FETCH_TOTAL,
+    }
+
+
 def _local_records(query: str) -> list[dict[str, Any]]:
     """Stored records this query already names, in the shape `search` returns.
 
@@ -495,84 +519,60 @@ def build_server(service: ScholarService) -> FastMCP:
     def search(
         query: str,
         channel: str = "cnki",
-        sort: Literal["relevance", "date", "citation"] = "relevance",
-        page: PageNumber = 1,
         year_from: int | None = None,
         year_to: int | None = None,
-        source_types: list[str] | None = None,
+        sort: Literal["relevance", "date", "citation"] = "relevance",
         limit: PageSize = 20,
         include_abstract: bool = False,
-        sort_by: Literal["none", "citations", "year"] = "none",
-        min_citations: Annotated[int, Field(ge=0)] | None = None,
-        sources_only: list[str] | None = None,
-        min_impact_factor: Annotated[float, Field(ge=0)] | None = None,
-        site_sort: Literal["relevance", "date", "citation"] | None = None,
-        local_sort: Literal["none", "citations", "year"] | None = None,
-        exclude_ut: Annotated[
-            list[str] | None,
-            Field(
-                default=None,
-                description=(
-                    "UT values to hide (Web of Science). The way to get more records on "
-                    "that channel; `page` is the CNKI equivalent."
-                ),
-            ),
-        ] = None,
-        records_from: Annotated[
-            int | None,
-            Field(
-                default=None,
-                ge=1,
-                description=(
-                    "Read a range out of one export (1-based, 1000 max per call). "
-                    "Mutually exclusive with `page`; `total` stays null for a range read."
-                ),
-            ),
-        ] = None,
-        records_to: Annotated[
-            int | None,
-            Field(
-                default=None,
-                ge=1,
-                description=("Last record of the range; defaults to `records_from`."),
-            ),
-        ] = None,
         fields: Annotated[
             list[FieldName] | None,
             Field(
                 default=None,
-                description=("Project records to these keys (`url` and the quota pair are kept)."),
+                description="Project records to these keys (`url` and the quota pair are kept).",
             ),
         ] = None,
-        count_only: bool = False,
+        min_citations: Annotated[int, Field(ge=0)] | None = None,
+        min_impact_factor: Annotated[float, Field(ge=0)] | None = None,
         force_network: bool = False,
     ) -> dict[str, Any]:
         """Search a channel for bibliographic records. Read-only.
 
-        The local library is consulted first: a query naming a DOI already under `pages/`
-        or a title fragment matching a stored title is answered from disk
-        (`source: "local"`, 0 quota). Pass `force_network: true` to search the site anyway.
+        The local library is consulted first: a query naming a DOI already under `pages/` or a
+        title fragment matching a stored title is answered from disk (`source: "local"`, 0
+        quota). Pass `force_network: true` to search the site anyway.
 
-        `channel`: "cnki" (Chinese) or "webofscience" (English; accepts a WoS expression
-        such as `TS=(ionic AND actuator) AND PY=(2021-2026)`).
+        `channel`: "cnki" (Chinese) or "webofscience" (English; accepts a WoS expression such
+        as `TS=(ionic AND actuator) AND PY=(2021-2026)`).
 
-        Changing `query` / `channel` / `site_sort` / `page` / `year_from` / `year_to` /
-        `exclude_ut` costs a fetch; `limit`, `include_abstract`, `sort_by`, `min_citations`,
-        `min_impact_factor`, `sources_only` and `fields` only re-shape the page already in
-        hand and are free. `count_only` answers "does this query match anything" for one
-        small payload.
+        **How much is read from the site is a setting, not a parameter.** Web of Science reads
+        one batch of records (default 500, capped at 5000 per query) and is then filtered
+        locally; the Chinese channel pages the result list (default 4 pages, 200 records).
+        Which path runs — an export file or the paged list — is also a setting, because it
+        changes where impact factors come from. The answer reports `mode`, `fetched`,
+        `fetch_limit` and `fetch_cap_reached`; when a cap is hit, `next` says what to do.
 
-        Read `total` / `fetched` / `returned` together: `total` is the site's count before
-        this tool's own filters, `fetched` is what the capture held, `returned` is what
-        this answer carries. `truncated: null` means the channel cannot say.
+        Read `total` / `fetched` / `returned` together: `total` is the site's count before this
+        tool's own filters, `fetched` is what was actually retrieved, `returned` is what this
+        answer carries. `truncated: null` means the channel cannot say.
 
-        More records: `exclude_ut` on Web of Science (pass the UT values you already have),
-        `page` on CNKI. Parameter-by-parameter detail lives in the bundled `scholar-search`
-        skill."""
+        Everything after the fetch — `sort`, `limit`, `include_abstract`, `fields`,
+        `min_citations`, `min_impact_factor` — runs locally on records already in hand and
+        costs nothing. Parameter detail lives in the bundled `scholar-search` skill."""
 
-        # The explicit names win; the older ones remain as aliases.
-        effective_site_sort = site_sort if site_sort is not None else sort
-        effective_local_sort = local_sort if local_sort is not None else sort_by
+        # How much is read, and through which path, comes from the settings (ADR 0037); the
+        # caller only states the task. One `sort` serves both layers: the export path ignores
+        # the site's sort menu (it fails there) and orders the records it received, the paged
+        # path clicks the menu and orders locally as well.
+        limits = _fetch_limits()
+        effective_site_sort = sort
+        local_sort: Literal["none", "citations", "year"] = (
+            "citations" if sort == "citation" else "year" if sort == "date" else "none"
+        )
+        record_span = (
+            (1, int(limits["batch"]))
+            if limits["mode"] == "export" or channel == "cnki"
+            else (None, None)
+        )
 
         # Local first: a DOI or title this library already holds is answered from disk and
         # costs nothing. `force_network` keeps the old behaviour available.
@@ -600,23 +600,26 @@ def build_server(service: ScholarService) -> FastMCP:
             _check_fields(fields)
         except ValueError as error:
             return _payload(error)
+        # A range of one batch on either path: the export path asks the site for records
+        # 1..batch in one file, the paged path walks `pages` pages of 50 (its planner reads
+        # `records_span` the same way, so one set of numbers serves both).
         request = SearchQuery(
             text=query,
             channel=channel,
             sort=effective_site_sort,
-            page=page,
+            page=1,
             year_from=year_from,
             year_to=year_to,
-            source_types=tuple(source_types or ()),
+            source_types=(),
             limit=limit,
             include_abstract=include_abstract,
-            sort_by=effective_local_sort,
+            sort_by=local_sort,
             min_citations=min_citations,
-            sources_only=tuple(sources_only or ()),
+            sources_only=(),
             min_impact_factor=min_impact_factor,
-            exclude_ut=tuple(exclude_ut or ()),
-            records_from=records_from,
-            records_to=records_to,
+            exclude_ut=(),
+            records_from=record_span[0],
+            records_to=record_span[1],
         )
         try:
             result_page = service.search(request)
@@ -633,8 +636,27 @@ def build_server(service: ScholarService) -> FastMCP:
                 max(0, before - after) if before is not None and after is not None else 0
             ),
             quota_remaining=after,
-            count_only=count_only,
+            count_only=False,
         )
+        # What was actually read, and whether a cap stopped it (ADR 0037). Reported rather than
+        # inferred: the caps live in settings, which the caller never sees.
+        fetched = int(payload.get("fetched") or 0)
+        total, over = charge(str(limits["mode"]), query, fetched, int(limits["total_cap"]))
+        payload["mode"] = str(limits["mode"])
+        payload["fetch_limit"] = int(limits["batch"])
+        payload["fetch_total"] = total
+        payload["fetch_total_cap"] = int(limits["total_cap"])
+        payload["fetch_cap_reached"] = bool(over or fetched >= int(limits["batch"]))
+        if over:
+            payload["next"] = (
+                f"本检索式累计已达上限（{limits['total_cap']} 条）。"
+                "如需更多，请缩小检索范围，或在设置页调整抓取参数。"
+            )
+        elif payload["fetch_cap_reached"]:
+            payload["next"] = (
+                f"本次已读取 {fetched} 条（当前单批上限 {limits['batch']} 条）。"
+                "如需更多，请在设置页调高单批抓取量，或缩小检索范围后分批读取。"
+            )
         return payload
 
     @mcp.tool()

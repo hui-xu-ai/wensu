@@ -22,7 +22,6 @@ from __future__ import annotations
 
 import datetime as dt
 import random
-from urllib.parse import urlparse
 
 from ....core.contracts import Action, Plan, SearchQuery
 from ....core.errors import ChannelError
@@ -42,7 +41,6 @@ from .selectors import (
 # Hosts whose result list has to be read through an exported file instead of a captured
 # response. Kept next to the plan rather than in `selectors` because it is a decision about
 # *how to read the page*, not a CSS anchor.
-EXPORT_HOSTS = frozenset({"www.webofscience.com", "webofscience.com"})
 
 # Browser timers are aligned to one-second buckets in a background tab, so a
 # pause deadline has to cover the pause itself plus a reply margin — the same
@@ -303,15 +301,20 @@ def _reject_too_many_pages(query: SearchQuery) -> None:
 
 
 def uses_export() -> bool:
-    """Whether the configured host has to be read through an export file.
+    """Whether this search reads the site through an export file (ADR 0037).
 
-    The global site never lets its result payload through `window.fetch`, so capture cannot
-    work there; the mirror has no BibTeX export at all. The two paths are therefore chosen
-    by host, not by a caller option — a caller cannot pick a path that does not exist.
+    The two paths are not interchangeable — the export path can carry hundreds of records but
+    cannot sort, the capture path pages the result list and can sort — so which one runs is a
+    user setting, not a caller parameter. A missing or unreadable settings file keeps the
+    previous behaviour (export), because that is the default the GUI ships with.
     """
 
-    host = urlparse(ADVANCED_SEARCH).hostname or ""
-    return host in EXPORT_HOSTS
+    try:
+        from ....settings import load as load_settings
+
+        return load_settings().settings.wos_mode != "capture"
+    except OSError:
+        return True
 
 
 def build_after_click(query: SearchQuery) -> Plan:

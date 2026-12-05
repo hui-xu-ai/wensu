@@ -19,7 +19,7 @@ from typing import Any
 
 import pytest
 
-from scholar_search.core.contracts import MAX_LIMIT, MAX_PAGE, MIN_PAGE
+from scholar_search.core.contracts import MAX_LIMIT
 
 
 @pytest.fixture(autouse=True, scope="module")
@@ -81,13 +81,12 @@ def test_the_ten_tools_are_advertised(schemas: dict[str, dict[str, Any]]) -> Non
 def test_page_and_limit_carry_their_bounds(schemas: dict[str, dict[str, Any]]) -> None:
     """The bounds a caller needs before it forms a call.
 
-    Without them an agent guesses, and a rejected call costs a round trip. The
-    numbers come from `contracts`, so a change there reaches the schema.
+    `page` left the surface in 0.19.0 (ADR 0037): how much is read is a setting, so the only
+    bound a caller still needs is how many records come back.
     """
 
     props = schemas["search"]["properties"]
-    assert props["page"]["minimum"] == MIN_PAGE
-    assert props["page"]["maximum"] == MAX_PAGE
+    assert "page" not in props and "records_to" not in props
     assert props["limit"]["minimum"] == 1
     assert props["limit"]["maximum"] == MAX_LIMIT
 
@@ -96,7 +95,7 @@ def test_enumerated_parameters_list_their_values(schemas: dict[str, dict[str, An
     """A closed vocabulary belongs in the schema, not in the docstring."""
 
     props = schemas["search"]["properties"]
-    for key in ("sort", "sort_by", "site_sort", "local_sort"):
+    for key in ("sort",):
         schema = props[key]
         # Optional ones are anyOf[enum, null].
         branch = schema if "enum" in schema else schema.get("anyOf", [{}])[0]

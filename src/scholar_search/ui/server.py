@@ -799,6 +799,19 @@ def _handler_class(home: Path | None, port_holder: dict[str, int]) -> type[BaseH
                     "figures": str(body.get("figures") or "cdp"),
                     "libraryRoot": str(body.get("libraryRoot") or "").strip(),
                 }
+                # Search behaviour (ADR 0037): the values the GUI exposes as numbers are the
+                # only way to change them — the tool surface deliberately has no such parameters.
+                if body.get("wosMode"):
+                    patch["wosMode"] = str(body.get("wosMode"))
+                for key in ("fetchPerBatch", "capturePages"):
+                    raw_value = body.get(key)
+                    text_value = "" if raw_value is None else str(raw_value).strip()
+                    if not text_value:
+                        continue
+                    try:
+                        patch[key] = int(text_value)
+                    except ValueError:
+                        continue  # a non-number is ignored; the saved value stays in force
                 try:
                     settings.save(patch, base)
                 except OSError as error:

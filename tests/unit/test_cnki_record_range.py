@@ -33,7 +33,7 @@ def _turns(plan: object) -> int:
     )
 
 
-def test_a_range_of_three_pages_reads_three_times() -> None:
+def test_a_range_of_four_pages_reads_three_times() -> None:
     plan = plan_search.build(_query(records_from=1, records_to=150))
 
     # 每页读两次（网格分批渲染，实测 150 只要回 120），所以三页 = 六次 read_html
@@ -55,12 +55,12 @@ def test_no_range_keeps_the_single_read() -> None:
     assert _turns(plan) == 0
 
 
-def test_a_range_never_exceeds_three_pages() -> None:
-    """AGENTS.md：单次 ≤3 页。150 条已是知网这条路的天花板。"""
+def test_a_range_never_exceeds_four_pages() -> None:
+    """单次最多 4 页（ADR 0037 把上限从 3 提到 4）。150 条在 limit=20 时需要 4 页。"""
 
     plan = plan_search.build(_query(records_from=1, records_to=150, limit=20))
 
-    assert _turns(plan) == 2
+    assert _turns(plan) == 3
 
 
 def test_the_turn_waits_long_enough_for_the_grid_to_redraw() -> None:

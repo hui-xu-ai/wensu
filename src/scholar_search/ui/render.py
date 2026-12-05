@@ -97,7 +97,7 @@ def _shell(title: str, version: str, tab: str, body: str) -> str:
 <body>
 <header><h1>文溯 · 设置与本地库</h1><span class="ver">{escape(version)}</span></header>
 <main><nav>{links}</nav><section>{body}</section></main>
-<footer>只监听 127.0.0.1；关闭本页不影响命令行与 MCP。</footer>
+<footer>仅监听 127.0.0.1。关闭本页不影响命令行与 MCP。</footer>
 </body></html>"""
 
 
@@ -109,7 +109,7 @@ def render_overview(status: Mapping[str, Any], tab: str = "overview") -> str:
     library = status.get("library") or {}
     body = [
         "<h2>概览</h2>",
-        '<p class="hint">版本、桥接与额度。数据来自 wensu doctor 与本地状态文件。</p>',
+        '<p class="hint">版本、桥接与额度。数据来源：wensu doctor、本地状态文件。</p>',
         '<div class="grid">',
         _card(
             "版本对齐",
@@ -140,9 +140,9 @@ def render_overview(status: Mapping[str, Any], tab: str = "overview") -> str:
         _card(
             "写权限",
             "可删除" if status.get("writable") else "只读",
-            "删除与保存能落盘"
+            "删除与保存可正常写入"
             if status.get("writable")
-            else "删除与保存会失败：请在你自己的终端里运行 wensu ui",
+            else "删除与保存将失败。请在您自己的终端中运行 wensu ui。",
             "ok" if status.get("writable") else "bad",
         ),
         "</div>",
@@ -171,8 +171,8 @@ def _readonly_help(status: Mapping[str, Any]) -> str:
         else "在你自己的 PowerShell 窗口里运行下面的命令"
     )
     return f"""<div class="notice bad" style="margin-top:16px">
-<strong>这个实例没有写权限</strong>：它是由别的程序在后台启动的，删除与保存都会失败。
-卖个关子没用——受限进程无法给自己提权，所以只有两步：
+<strong>本实例无写权限</strong>
+本实例由其他程序在后台启动，删除与保存将失败。受限进程无法自行提升权限，请按以下两步操作：
 <ol style="margin:8px 0 0 18px">
   <li>点下面的按钮：本实例退出、端口释放；</li>
   <li>{where}。</li>
@@ -182,7 +182,7 @@ def _readonly_help(status: Mapping[str, Any]) -> str:
 <form method="post" action="/do/step-aside" style="display:inline">
 <button class="primary">1. 释放端口并退出本实例</button></form>
 </div>
-<p class="hint">命令（记不住就用快捷方式）：<br><code>{escape(command)}</code></p>"""
+<p class="hint">等效命令：<br><code>{escape(command)}</code></p>"""
 
 
 def _pager(page: int, pages: int, total: int, base_query: str, size: int) -> str:
@@ -255,7 +255,7 @@ def render_library(
         "<h2>本地库</h2>",
         f'<p class="notice">已在系统里打开：{escape(opened)}</p>' if opened else "",
         f'<p class="notice bad">打开失败：{escape(failed)}</p>' if failed else "",
-        '<p class="hint">一个 DOI 一个文件夹，<code>/</code> 已替换为 <code>_</code>。</p>',
+        '<p class="hint">每个 DOI 对应一个目录，DOI 中的 <code>/</code> 以 <code>_</code> 表示。</p>',
         '<div class="toolbar">',
         f'<form class="inline" method="get" action="/"><input type="hidden" name="tab" value="library">'
         f'<input type="search" name="q" value="{escape(query)}" placeholder="搜索 DOI / 标题 / 年份 / 渠道"> '
@@ -303,7 +303,7 @@ def render_tools(
     )
     warn = f'<p class="hint bad">{escape("；".join(warnings))}</p>' if warnings else ""
     body = f"""<h2>工具</h2>
-<p class="hint">关掉的工具不再注册给 agent，也就不再占用每次请求的前缀；命令行始终可用。</p>
+<p class="hint">关闭的工具不再注册给 agent，因而不再计入每次请求的固定前缀；命令行不受影响。</p>
 {notice}{warn}
 <form method="post" action="/do/tools">
 <p class="hint">已启用 {len(enabled)}/{len(tools)} · 常驻 ≈{cost} tokens</p>
@@ -311,18 +311,18 @@ def render_tools(
 <tbody>{rows}</tbody></table>
 <div class="toolbar" style="margin-top:12px">
 <button class="primary">保存</button>
-<span class="sub">推荐集合：{escape(", ".join(recommended))}</span>
+<span class="sub">推荐组合：{escape(", ".join(recommended))}</span>
 </div></form>
 <h3 style="margin:22px 0 4px; font-size:14px">内置技能（不是工具）</h3>
-<p class="hint">技能是文件：只在 agent 判断需要时才读进上下文，**不产生常驻开销**，所以这里没有开关。
-工具则是每次请求都随前缀付费——这就是上面那张表存在的理由。</p>
+<p class="hint">技能是文件：仅在 agent 判断需要时读入上下文，不产生常驻开销，因此不提供开关。
+工具则在每次请求中占用固定前缀，这也是上表列出 token 数的原因。</p>
 {_skill_rows(skills)}"""
     return _shell("工具", "MCP", tab, body)
 
 
 def _skill_rows(skills: Sequence[Mapping[str, str]]) -> str:
     if not skills:
-        return '<p class="sub">这个安装没有带技能文件。</p>'
+        return '<p class="sub">当前安装未包含技能文件。</p>'
     rows = "".join(
         f"<tr><td><code>{escape(str(skill.get('name') or ''))}</code></td>"
         f"<td>{escape(str(skill.get('description') or ''))}</td>"
@@ -353,19 +353,40 @@ def render_capture(
     warn = f'<p class="hint bad">{escape("；".join(warnings))}</p>' if warnings else ""
     root = escape(str(values.get("libraryRoot") or ""))
     pages = escape(str(values.get("pagesRoot") or ""))
+    mode = str(values.get("wosMode") or "export")
+    batch = escape(str(values.get("fetchPerBatch") or 500))
+    capture_pages = escape(str(values.get("capturePages") or 4))
+    mode_options = "".join(
+        f'<option value="{value}"{" selected" if value == mode else ""}>{label}</option>'
+        for value, label in (
+            ("export", "导出 BibTeX（单次 ≤500 条，可续取）"),
+            ("capture", "直接抓取（≤4 页，200 条）"),
+        )
+    )
     body = f"""<h2>设置</h2>
-<p class="hint">下面两项都真的接入抓取链路：抓图开关决定 <code>page_read</code> 是否带
-<code>assets</code>；文献目录决定新抓的文献存到哪。</p>
+<p class="hint">以下设置直接影响抓取行为：检索方式与抓取量决定网页端的读取范围，
+抓图开关决定 <code>page_read</code> 是否附带 <code>assets</code>，文献目录决定新抓取的保存位置。</p>
 {notice}{warn}
 <form method="post" action="/do/capture">
 <div class="grid">
+  <div class="card"><h3>检索方式</h3><select name="wosMode">{mode_options}</select>
+    <div class="sub">导出 BibTeX：单次最多 500 条，逐批续取；影响因子取自本地 JCR 库。
+    直接抓取：单次最多 4 页、200 条；影响因子取自站点显示值。</div></div>
+  <div class="card"><h3>抓取量</h3>
+    <label class="sub">单批条数（导出模式，100–500）<input type="number" name="fetchPerBatch"
+      min="100" max="500" value="{batch}"></label>
+    <label class="sub">抓取页数（抓取模式，1–4）<input type="number" name="capturePages"
+      min="1" max="4" value="{capture_pages}"></label>
+    <div class="sub">网页端按此范围读取，返回前在本地按年份、影响因子、被引次数筛选。
+    同一检索式累计读取上限为 5000 条。</div></div>
   <div class="card"><h3>抓图</h3><select name="figures">{options}</select>
-    <div class="sub">关闭时 md 只有远程 URL；开启时把图片存到 <code>&lt;文献目录&gt;/&lt;DOI&gt;/assets/</code>，
-    md 里用本地路径（不额外计配额）。</div></div>
+    <div class="sub">关闭时 Markdown 仅保留远程图片链接；开启时图片保存到
+    <code>&lt;文献目录&gt;/&lt;DOI&gt;/assets/</code>，Markdown 使用本地路径，且不额外消耗额度。</div></div>
   <div class="card"><h3>文献目录</h3>
     <input type="text" name="libraryRoot" style="width:100%" value="{root}"
            placeholder="{pages}">
-    <div class="sub">留空＝默认 <code>{pages}</code>；改变后只影响**新**抓取，已有文献不动。</div></div>
+    <div class="sub">留空表示使用默认目录 <code>{pages}</code>。修改后仅影响新抓取的文献，
+    已有文献保持原位。</div></div>
 </div>
 <div class="toolbar" style="margin-top:14px"><button class="primary">保存</button></div>
 </form>"""
@@ -439,7 +460,7 @@ def render_clean(
 </div>"""
         listing = ""
     body = f"""<h2>清理</h2>
-<p class="hint">勾选要删的条目（可全选本页或全部），点「删除选中」后按钮会变成确认/取消，确认才真的删。</p>
+<p class="hint">勾选要删除的条目，点击「删除选中」后出现确认与取消按钮，确认后执行删除。</p>
 {notice}
 {_pager(page, pages, total, "tab=clean", size)}
 <form method="post" action="/do/clean-select">
@@ -475,7 +496,7 @@ def render_confirm(
         f'<input type="hidden" name="slugs" value="{escape(str(item["slug"]))}">' for item in items
     )
     body = f"""<h2>{escape(heading)}</h2>
-<p class="hint">下面这些路径将被永久删除（不可恢复，但可以重新抓取）。</p>
+<p class="hint">以下路径将被永久删除，无法恢复；文献可重新抓取。</p>
 <p class="hint">{escape(note)}</p>
 <table><thead><tr><th>绝对路径</th><th class="num">占用</th></tr></thead>
 <tbody>{listing}{refused}</tbody></table>
@@ -505,7 +526,7 @@ def render_document(
             f'<a class="inline" href="/doc/{quote(slug, safe="")}/snapshot" target="_blank">'
             f'<button type="button">看网页快照</button></a>'
         )
-    note = '<p class="notice">内容很长，只显示前 40 万字符。</p>' if truncated else ""
+    note = '<p class="notice">内容较长，仅显示前 400,000 个字符。</p>' if truncated else ""
     body = f"""<h2>{escape(title)}</h2>
 <p class="hint">{escape(source)}</p>
 <div class="toolbar">
