@@ -35,7 +35,10 @@ from .plan_search import (
 # 500. Clarivate carries 1000 records per export and that file needs longer, so the click that
 # waits for it gets the download ceiling instead (ADR 0024). The wait ends when the file lands;
 # this is a ceiling, not a pause.
-EXPORT_TIMEOUT_MS = 55_000
+# 这是「等下载」的上限，不是点击本身的超时（点击很快就返回）。站点在服务端生成导出文件，
+# 500 条以上经常要一分多钟才落地；按 55 s 判失败会把还在下载的文件当成"没有文件"
+# （2026-12-05 实测：500 条两次 ACTION_EXPORT_MISSING，100 条秒成）。官方上限约 2 分钟。
+EXPORT_TIMEOUT_MS = 120_000
 
 
 def _range_actions(query: SearchQuery) -> tuple[Action, ...]:
@@ -143,7 +146,9 @@ def build_after_click(query: SearchQuery, *, today: dt.date | None = None) -> Pl
                 "expect_download": True,
                 "timeout_ms": EXPORT_TIMEOUT_MS,
             },
-            timeout_ms=EXPORT_TIMEOUT_MS,
+            # The click itself returns in a second or two; the 120 s lives in the params
+            # budget the extension reads, so the plan stays inside the 15 s action cap.
+            timeout_ms=CLICK_TIMEOUT_MS,
         ),
     ]
     # Every action here drives controls on a page that is already open: the dialog answers
