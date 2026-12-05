@@ -4,6 +4,17 @@ All notable changes to this project are documented here.
 Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 Versioning: [Semantic Versioning](https://semver.org/).
 
+## [0.19.1] - 2026-12-05
+
+### Fixed — 0.19.0 让知网检索直接报错
+
+0.19.0 把「抓取量」统一成了导出的批大小（默认 500），知网也拿到了这个数字，于是每次
+`cnki` 检索都返回：`channel 'cnki' reads at most 150 records per call (asked for 500)`
+（实测，0 配额，插件重启后仍复现）。知网走的是翻页路径，它的预算必须是
+**页数 × 每页行数**，而行数取决于 `limit`（`limit > 20` 时 50 行，否则 20 行）。
+
+现在按渠道分别给出读取范围：知网 = `capturePages × 行数`（默认 4 × 50 = 200，或 4 × 20 = 80），
+Web of Science 导出 = `fetchPerBatch`，Web of Science 抓取路径 = 单页。
 ## [0.19.0] - 2026-12-05
 
 ### Changed — 检索方式与抓取量改为设置项，`search` 参数从 21 个降到 11 个（ADR 0037）

@@ -568,11 +568,18 @@ def build_server(service: ScholarService) -> FastMCP:
         local_sort: Literal["none", "citations", "year"] = (
             "citations" if sort == "citation" else "year" if sort == "date" else "none"
         )
-        record_span = (
-            (1, int(limits["batch"]))
-            if limits["mode"] == "export" or channel == "cnki"
-            else (None, None)
-        )
+        # The Chinese channel walks pages, so its budget is pages × rows-per-page, and the row
+        # count depends on `limit` (50 rows when limit > 20, otherwise 20). Sending it the
+        # export batch would silently read only the first few pages, because the planner caps
+        # page turns at MAX_PAGE. The export path ignores `limit` and reads a record range.
+        record_span: tuple[int | None, int | None]
+        if channel == "cnki":
+            row_size = 50 if limit > 20 else 20
+            record_span = (1, int(limits["pages"]) * row_size)
+        elif limits["mode"] == "export":
+            record_span = (1, int(limits["batch"]))
+        else:
+            record_span = (None, None)
 
         # Local first: a DOI or title this library already holds is answered from disk and
         # costs nothing. `force_network` keeps the old behaviour available.
