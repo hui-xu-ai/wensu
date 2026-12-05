@@ -4,6 +4,16 @@ All notable changes to this project are documented here.
 Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 Versioning: [Semantic Versioning](https://semver.org/).
 
+## [0.19.8] - 2026-12-05
+
+### Fixed — 检索输入框等待 8 秒卡在实测边缘，导致慢加载被误判失败
+
+镜像检索页常见 6–8 秒才渲染出输入框，`WAIT_TIMEOUT_MS = 8_000` 正好卡在边缘：同一入口有时成功、
+有时报 `stage wait.query-input` 超时并扣 1 次额度（2026-12-05 多次复现）。改为 **14 000** ——
+内核给每个动作加 1 秒余量（`15 000 + 1 000` 会被策略层拒绝），所以取 14 s 顶到单动作上限。
+
+同时：设置页与 `scholar-search` 技能写明「两种模式都可先按站点排序再读取（+2 额度），
+导出文件顺序与页面一致」；影响因子来源按模式区分（导出=本地 JCR 库，抓取=站点显示值）。
 ## [0.19.7] - 2026-12-05
 
 ### Removed — 检索与期刊目录的结果缓存
