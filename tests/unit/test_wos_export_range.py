@@ -49,7 +49,10 @@ def test_the_radio_comes_before_the_inputs() -> None:
 
     plan = plan_export.build_after_click(_query(records_from=101, records_to=500))
     verbs = _verbs(plan)
-    radio = verbs.index("click", verbs.index("click", len(verbs) - 12))
+    # 末尾是 12 次 await_artifact 轮询，区间单选在它们之前。
+    # 轮询尾部之前的最后一个 click，就是区间单选。
+    clicks = [i for i, verb in enumerate(verbs) if verb == "click"]
+    radio = clicks[-2]
     first_type = verbs.index("type")
 
     assert radio < first_type, verbs

@@ -97,7 +97,8 @@ def test_the_export_chain_is_intact() -> None:
         selectors.EXPORT_CONTENT_FULL,
         selectors.EXPORT_CONFIRM,
     ]
-    confirm = plan.actions[-2]
+    polls = [a for a in plan.actions if a.verb == "await_artifact"]
+    confirm = plan.actions[len(plan.actions) - len(polls) - 1]
     waiter = plan.actions[-1]
     # ADR 0041：确认点击不再等文件，等文件的是紧随其后的只读动作。
     assert (confirm.params or {}).get("selector") == selectors.EXPORT_CONFIRM

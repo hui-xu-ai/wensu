@@ -37,7 +37,9 @@ from .plan_search import (
 # this is a ceiling, not a pause.
 EXPORT_TIMEOUT_MS = 55_000
 # 等文件落地的唯一上限（ADR 0041）：3 分钟兜底，不超过内核的 max_download_wait_ms。
-DOWNLOAD_WAIT_MS = 180_000
+# 每次查询的上限（普通动作上限）与次数：12 × 15 s = 180 s 兜底。
+ARTIFACT_POLL_MS = 15_000
+ARTIFACT_POLLS = 12
 
 
 def _range_actions(query: SearchQuery) -> tuple[Action, ...]:
@@ -144,16 +146,16 @@ def build_after_click(query: SearchQuery, *, today: dt.date | None = None) -> Pl
             {"selector": selectors.EXPORT_CONFIRM, "wait_until": "enabled"},
             timeout_ms=CLICK_TIMEOUT_MS,
         ),
-        # since_ms 在构建计划时取当前时刻，扩展侧再回退 2 秒做冗余；	imeout_ms 是唯一的长等待。
-        Action(
-            "await_artifact",
-            {
-                # since_ms 由扩展在执行这一刻取自己的时钟（点击刚发生），计划保持可复现。
-                "match": r"\.bib$",
-                "timeout_ms": DOWNLOAD_WAIT_MS,
-            },
-            timeout_ms=DOWNLOAD_WAIT_MS,
-        ),
+        # 每 15 秒查一次，12 次共 180 秒兜底：每次都是独立短请求，service worker 被回收
+        # 也不影响下一次；拿到 complete 之后多出来的几次立即返回。
+        *[
+            Action(
+                "await_artifact",
+                {"match": r"\.bib$", "timeout_ms": ARTIFACT_POLL_MS},
+                timeout_ms=ARTIFACT_POLL_MS,
+            )
+            for _ in range(ARTIFACT_POLLS)
+        ],
     ]
     # Every action here drives controls on a page that is already open: the dialog answers
     # in milliseconds, so this plan takes the UI slot instead of the network floor

@@ -48,7 +48,8 @@ def test_the_export_chain_is_wired_in_the_order_the_site_reveals_it() -> None:
 def test_only_the_last_click_asks_for_the_file() -> None:
     tail = plan_search.build_after_click(_query())
     # 形态变了（ADR 0041）：确认点击只负责点，秒回；等文件交给后面的只读动作。
-    confirm = tail.actions[-2]
+    polls = [a for a in tail.actions if a.verb == "await_artifact"]
+    confirm = tail.actions[len(tail.actions) - len(polls) - 1]
     waiter = tail.actions[-1]
     assert confirm.verb == "click"
     assert confirm.params.get("selector") == selectors.EXPORT_CONFIRM

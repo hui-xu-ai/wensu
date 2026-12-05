@@ -13,7 +13,7 @@ MAX_TIMEOUT_MS = 15_000
 # Science will carry 1000 records in one export, and the file takes longer than that to
 # arrive (ADR 0024). Everything else stays at MAX_TIMEOUT_MS.
 # wait_download 的上限由 config.HARD.max_download_wait_ms 提供，这里只做导入期的兜底值。
-MAX_DOWNLOAD_WAIT_MS = 180_000
+MAX_DOWNLOAD_WAIT_MS = 15_000  # 单次查询；总兜底由计划里的重复次数决定
 # How much text one `type` action may carry.
 #
 # This is not a human-typing budget — `humanType` assigns `element.value` in a single
