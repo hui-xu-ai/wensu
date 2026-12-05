@@ -4,6 +4,12 @@ All notable changes to this project are documented here.
 Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 Versioning: [Semantic Versioning](https://semver.org/).
 
+## [0.19.12] - 2026-12-05
+
+### Fixed — `await_artifact` 每次查询内部最多等 13 秒
+
+0.19.11 每查一次只做单次判断就回 `pending`，12 次轮询实际只覆盖约 12 秒，500 条（30–60 秒才落地）
+必然被判"没有文件"。现在每次查询在 15 秒上限内等到 ~13 秒，12 次合计约 150 秒兜底。
 ## [0.19.11] - 2026-12-05
 
 ### Added — 新只读动词 `await_artifact`：把"等文件"从点击里拿出来（ADR 0041）
