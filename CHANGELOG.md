@@ -4,6 +4,27 @@ All notable changes to this project are documented here.
 Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 Versioning: [Semantic Versioning](https://semver.org/).
 
+## [0.18.5] - 2026-12-05
+
+### Fixed — 浏览器占着宿主时 `wensu setup` 直接崩（WinError 5 / 32）
+
+实测两次：浏览器连着宿主时跑 `wensu setup`，在删除 `browser/native-host/scholar-host.exe` 时
+`PermissionError: [WinError 5]`，setup 半途而废；把宿主杀掉后，`native-host/` 目录本身又
+`WinError 32`（目录已空也删不掉，句柄活得比进程久）。
+
+现在按"先停、再就地替换"处理：
+
+- 新增 `core/hostproc.py`：用 `CreateToolhelp32Snapshot` 找候选、用
+  **完整可执行路径相等**判定是不是本目录的宿主（同名不同路径绝不碰），再 `TerminateProcess`
+  那些 PID；宿主是浏览器按需拉起的叶子进程，杀掉后扩展下次调用会自动重启它，无需我们代启。
+- `copy_assets` 先把宿主停掉并打印 `native host: stopped pid …`；替换改为**逐文件就地覆盖**
+  （`_sync_tree`），不再 `rmtree` 顶层目录，每次重试前再停一次宿主（浏览器会抢着重启）。
+- 顺带修掉一个更隐蔽的坑：旧逻辑 `rmtree` 会连**本地生成**的 `scholar-host.exe`、
+  `com.scholar.search.json`、`python-path.txt` 一起删掉——这正是 0.18.1 时 bridge 永远
+  `not ready` 的成因。现在这些文件被显式保留。
+
+复现验证：宿主运行中（PID 27496）执行 `wensu setup --browser edge --force-assets`
+→ 退出码 **0**，manifest 与宿主文件齐全，不再需要手工关浏览器。
 ## [0.18.4] - 2026-12-05
 
 ### Changed — 工具描述瘦身：同样的能力，常驻前缀从 4,322 降到 3,152 tokens
