@@ -55,7 +55,8 @@ def test_only_the_last_click_asks_for_the_file() -> None:
     assert "expect_download" not in confirm.params
     assert waiter.verb == "await_artifact"
     assert int(waiter.params["timeout_ms"]) <= HARD.max_download_wait_ms
-    assert isinstance(waiter.params["since_ms"], int) and waiter.params["since_ms"] > 0
+    # 计划里不带真实时钟（要保持可复现）：扩展在执行时取自己的时钟。
+    assert "since_ms" not in waiter.params
     assert waiter.params["match"] == r"\.bib$"
     # 旧语义必须彻底消失：不再有任何动作声明 expect_download。
     assert not any(a.params.get("expect_download") for a in tail.actions)

@@ -16,7 +16,6 @@ button is clicked, and the dialog does not exist until a format is chosen.
 from __future__ import annotations
 
 import datetime as dt
-import time
 
 from ....core.contracts import Action, Plan, SearchQuery
 from . import selectors
@@ -149,7 +148,7 @@ def build_after_click(query: SearchQuery, *, today: dt.date | None = None) -> Pl
         Action(
             "await_artifact",
             {
-                "since_ms": int(time.time() * 1000),
+                # since_ms 由扩展在执行这一刻取自己的时钟（点击刚发生），计划保持可复现。
                 "match": r"\.bib$",
                 "timeout_ms": DOWNLOAD_WAIT_MS,
             },

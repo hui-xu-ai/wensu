@@ -1744,7 +1744,8 @@ async function onHostMessage(message, channel) {
     if (action === "await_artifact") {
       // 等文件落地（ADR 0041）。只读：查 chrome.downloads，不发起任何请求。
       // 判据全部来自动作本身：complete / interrupted，以及"点了但页面报错"的 rejected。
-      const since = Number(params && params.since_ms) || 0;
+      // 计划里不带真实时钟（要保持可复现）：缺省取「现在往前 10 秒」，点击刚发生在它之前。
+      const since = Number(params && params.since_ms) || Date.now() - 10_000;
       const pattern = String((params && params.match) || "\\\\.bib$");
       let matcher;
       try {

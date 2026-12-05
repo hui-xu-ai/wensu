@@ -233,7 +233,9 @@ def validate_params(verb: str, params: Any) -> str | None:
             since = params.get("since_ms")
             budget = params.get("timeout_ms", MAX_DOWNLOAD_WAIT_MS)
             pattern = params.get("match", r"\.bib$")
-            if not isinstance(since, int) or isinstance(since, bool) or since <= 0:
+            if since is not None and (
+                not isinstance(since, int) or isinstance(since, bool) or since <= 0
+            ):
                 return "policy.params"
             if (
                 not isinstance(budget, int)
