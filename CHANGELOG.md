@@ -4,6 +4,21 @@ All notable changes to this project are documented here.
 Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 Versioning: [Semantic Versioning](https://semver.org/).
 
+## [0.18.3] - 2026-12-05
+
+### Fixed — 升级后没人知道有这个设置页
+
+本地设置页做了好几版，但**没有任何面向用户/agent 的入口**：工具描述没有、内置技能没有、
+`wensu status` 也不提，只有开发者在对话里告诉用户才找得到。三条通道补齐：
+
+- 新增内置技能 **`wensu-ui`**（`skills/wensu-ui/SKILL.md`，已打进 wheel）：说明怎么唤起、
+  五个分区各能做什么、以及"必须由用户自己启动"的原因。
+- `status` 工具的说明里写明：`wensu ui` 提供 `http://127.0.0.1:19872/`，让 agent 优先指向页面
+  而不是描述 JSON。
+- `wensu status` 命令在 JSON 之后往 stderr 打一行地址提示——这是用户升级后会先跑的命令。
+- README 增加「本地设置页（GUI）」一节。
+
+另：清理了 `site-packages` 里多次 `assets --force` 失败留下的 `~*holar-*` 垃圾目录（本机）。
 ## [0.18.2] - 2026-12-05
 
 ### Fixed — 文献目录设置只对一半页面生效

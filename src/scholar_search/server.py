@@ -1092,6 +1092,15 @@ def build_server(service: ScholarService) -> FastMCP:
         than a search, and three of its blocks — `channel_capabilities`,
         `detail_capabilities`, `action_cost` — are static. Poll `brief` while planning and
         read the full answer once.
+
+        **There is a local page for all of this.** `wensu ui` serves
+        `http://127.0.0.1:19872/` (fixed address, bookmarkable): version alignment, the
+        local library with in-page Markdown reading and page snapshots, per-tool switches,
+        the figure-capture switch and cleanup. Point the user at it instead of describing
+        JSON — they cannot see this process's stdout, and the page shows the same facts on
+        one screen. The user should start it themselves (`wensu ui`, or the desktop
+        launcher the install writes), because an instance started by another program may
+        lack write permission and its page will say `只读`.
         """
 
         return service.status(brief=brief)

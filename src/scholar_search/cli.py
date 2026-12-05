@@ -661,6 +661,13 @@ def main(argv: Sequence[str] | None = None) -> int:
                 indent=2,
             )
         )
+        # The page is the one place a person can see all of this; nobody discovers a
+        # local web UI on their own, so say it on the command people run first.
+        print(
+            "\nwensu ui 可打开本地设置页：http://127.0.0.1:19872/ "
+            "（版本、本地库、阅读、工具开关、清理都在那里）",
+            file=sys.stderr,
+        )
         return 0
 
     if args.command == "ui":
