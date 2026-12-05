@@ -52,6 +52,18 @@ def test_a_page_turn_is_quoted_only_where_one_is_possible() -> None:
     assert ACTION_COST["page_turn"]["webofscience"] is None  # type: ignore[index]
 
 
+def test_the_capture_path_page_turn_is_quoted(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """ADR 0037 lets Web of Science be read by paging, where a page turn does cost units."""
+
+    from scholar_search.channels.webofscience.v2026_11 import plan_search
+
+    monkeypatch.setattr(plan_search, "uses_export", lambda: False)
+    quoted = ACTION_COST["page_turn_capture"]["webofscience"]  # type: ignore[index]
+    assert quoted == billed("webofscience", page=2)
+
+
 def test_a_site_sort_is_quoted_at_what_its_plan_bills() -> None:
     for channel in SAMPLE:
         quoted = ACTION_COST["site_sort"][channel]  # type: ignore[index]

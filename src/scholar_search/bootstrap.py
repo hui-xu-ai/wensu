@@ -35,7 +35,11 @@ from .core.service import ScholarService
 ACTION_COST: dict[str, object] = {
     "search": {"cnki": 3, "webofscience": 8},
     "site_sort": {"cnki": 5, "webofscience": 10},
+    # Web of Science pages only on the capture path: the export path reads one range per
+    # call and refuses `page`, so quoting a number there would price something it rejects
+    # (ADR 0037). The two paths therefore get two entries.
     "page_turn": {"cnki": 4, "webofscience": None},
+    "page_turn_capture": {"webofscience": 6},
     "local_sort": 0,
     # Saving the tab the user already has open sends the site nothing (ADR 0018).
     "snapshot": 0,
