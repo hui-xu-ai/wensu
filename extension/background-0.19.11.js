@@ -11,7 +11,7 @@ const PROTOCOL_VERSION = 1;
 // at the browser — for `wait_for` that was a whole release, because the content script is only
 // injected into the two channels' domains (audit 2026-11-26, F08). The host refuses such a plan
 // before it navigates.
-const CAPABILITIES = ["goto", "snapshot", "sleep", "await_gate_clear"];
+const CAPABILITIES = ["goto", "snapshot", "sleep", "await_gate_clear", "await_artifact"];
 // Optional protocol features this worker understands, by name and version. The kernel enables
 // them only when the running worker names them here (docs/protocol-lease.md §8).
 const FEATURES = {
