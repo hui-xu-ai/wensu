@@ -978,12 +978,7 @@ class ScholarService:
             # stays None and the response is still complete without it.
             with suppress(ChannelError, ValueError):
                 page = replace(page, query_effective=effective(query))
-        # Cache the page **as the site returned it**, before any local filtering.
-        # That is what makes the local view free: the same fetched page can be
-        # re-sorted, re-filtered and re-projected as often as the caller likes.
-        # Caching the narrowed page is why changing `local_sort` used to trigger a
-        # whole new search and charge for it.
-        self._cache.set(key, _page_to(page))
+        # 不写入检索缓存：一次检索对应一次网站请求（见上，2026-12-05）。
         # `channel` is untyped here (it is whatever the plugin module exposes), so
         # `parse_search` returns Any. Narrow it once, at the exit.
         result: SearchPage = _present(page, query)
@@ -3283,7 +3278,6 @@ class ScholarService:
             empty_reason="no_match",
             query_effective=self._effective_query(channel, query),
         )
-        self._cache.set(key, _page_to(empty))
         return empty
 
     def _run_tail(
