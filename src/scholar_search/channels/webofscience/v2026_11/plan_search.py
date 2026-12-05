@@ -49,7 +49,10 @@ SLEEP_REPLY_MARGIN_MS = 2_000
 WAIT_REPLY_MARGIN_MS = 1_000
 
 NAV_TIMEOUT_MS = 10_000
-WAIT_TIMEOUT_MS = 8_000
+# 8 s 卡在实测边缘：镜像检索页常见 6–8 s 才渲染出输入框，超时就在这里误判失败
+# （2026-12-05：stage wait.query-input 超时）。单动作上限是 15 s，取满即可。
+# 内核给动作加了 1 s 余量（15 000 是单动作硬上限），所以这里取 14 000。
+WAIT_TIMEOUT_MS = 14_000
 INPUT_TIMEOUT_MS = 4_000
 CLICK_TIMEOUT_MS = 2_200
 READ_TIMEOUT_MS = 8_000
