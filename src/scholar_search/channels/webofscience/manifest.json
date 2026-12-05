@@ -12,7 +12,8 @@
     "scroll",
     "read_html",
     "read_text",
-    "sleep"
+    "sleep",
+    "await_artifact"
   ],
   "detail_url_prefixes": [],
   "capabilities": ["search", "export", "journal_metrics"],

@@ -253,8 +253,8 @@ class PolicyEngine:
                 rule="verb.not_allowed",
             )
         ceiling = (
-            HARD.max_download_ms
-            if action.verb == "click" and action.params.get("expect_download")
+            HARD.max_download_wait_ms
+            if action.verb == "await_artifact"
             else HARD.max_gate_wait_ms
             if action.verb == "await_gate_clear"
             else HARD.max_action_ms

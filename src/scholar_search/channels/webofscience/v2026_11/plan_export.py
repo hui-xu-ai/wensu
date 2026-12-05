@@ -16,6 +16,7 @@ button is clicked, and the dialog does not exist until a format is chosen.
 from __future__ import annotations
 
 import datetime as dt
+import time
 
 from ....core.contracts import Action, Plan, SearchQuery
 from . import selectors
@@ -36,6 +37,8 @@ from .plan_search import (
 # waits for it gets the download ceiling instead (ADR 0024). The wait ends when the file lands;
 # this is a ceiling, not a pause.
 EXPORT_TIMEOUT_MS = 55_000
+# 等文件落地的唯一上限（ADR 0041）：3 分钟兜底，不超过内核的 max_download_wait_ms。
+DOWNLOAD_WAIT_MS = 180_000
 
 
 def _range_actions(query: SearchQuery) -> tuple[Action, ...]:
@@ -136,14 +139,21 @@ def build_after_click(query: SearchQuery, *, today: dt.date | None = None) -> Pl
         # extension reports only that the click happened. `timeout_ms` travels in the
         # params as well as on the action because the download wait is budgeted from the
         # params the extension can see — the action-level field never reaches it.
+        # 点击只负责点（秒回）：等文件由下一个只读动作负责（ADR 0041）。
         Action(
             "click",
+            {"selector": selectors.EXPORT_CONFIRM, "wait_until": "enabled"},
+            timeout_ms=CLICK_TIMEOUT_MS,
+        ),
+        # since_ms 在构建计划时取当前时刻，扩展侧再回退 2 秒做冗余；	imeout_ms 是唯一的长等待。
+        Action(
+            "await_artifact",
             {
-                "selector": selectors.EXPORT_CONFIRM,
-                "expect_download": True,
-                "timeout_ms": EXPORT_TIMEOUT_MS,
+                "since_ms": int(time.time() * 1000),
+                "match": r"\.bib$",
+                "timeout_ms": DOWNLOAD_WAIT_MS,
             },
-            timeout_ms=EXPORT_TIMEOUT_MS,
+            timeout_ms=DOWNLOAD_WAIT_MS,
         ),
     ]
     # Every action here drives controls on a page that is already open: the dialog answers

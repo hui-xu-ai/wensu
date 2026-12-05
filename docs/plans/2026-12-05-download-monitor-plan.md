@@ -23,13 +23,13 @@ ADR 0040（超时收敛原则）、`plan_search.WAIT_TIMEOUT_MS = 14_000`（慢�
 
 ## 1. 新动作接口
 
-**动词**：`await_download`（需要 ADR 0041 并同步 host 与扩展，符合 AGENTS.md 的"动作词汇封闭"）
+**动词**：`await_artifact`（需要 ADR 0041 并同步 host 与扩展，符合 AGENTS.md 的"动作词汇封闭"）
 
 **只读**：不发起任何网络请求，不进 `NETWORK_VERBS`，**0 配额**。
 
 ```python
 Action(
-    "await_download",
+    "await_artifact",
     {
         "since_ms": 1765000000000,   # 内核发出导出点击的时刻（毫秒，内核时钟）
         "match": r"\.bib$",          # 文件名正则，只认本次导出的文件
@@ -65,14 +65,14 @@ Action(
 | 位置 | 改动 |
 |---|---|
 | `core/config.py` | 新增 `max_download_wait_ms: int = 180_000`；删除 `max_download_ms` |
-| `core/params.py` | 校验 `await_download`：`since_ms` int、`match` 短字符串、`timeout_ms` ∈ (0, `max_download_wait_ms`]；删除 `MAX_DOWNLOAD_TIMEOUT_MS` 与 `expect_download` 相关分支 |
-| `core/policy.py` | 动作上限按动词取：`await_download` → `max_download_wait_ms`，其余 → `max_action_ms`（15 s）；计划总和仍受 `max_plan_seconds` 约束 |
-| `core/planner.py`（或执行处） | 接受 `await_download` 为只读动作，不进配额计数 |
+| `core/params.py` | 校验 `await_artifact`：`since_ms` int、`match` 短字符串、`timeout_ms` ∈ (0, `max_download_wait_ms`]；删除 `MAX_DOWNLOAD_TIMEOUT_MS` 与 `expect_download` 相关分支 |
+| `core/policy.py` | 动作上限按动词取：`await_artifact` → `max_download_wait_ms`，其余 → `max_action_ms`（15 s）；计划总和仍受 `max_plan_seconds` 约束 |
+| `core/planner.py`（或执行处） | 接受 `await_artifact` 为只读动作，不进配额计数 |
 | `bridge` / `native-host` | 不新增逻辑，只把请求侧上限从写死的数字改为随动作声明（当前宿主 `<= 120_000` 改为 `<= 180_000` 并注释来源常量） |
 
 ## 3. 扩展改动
 
-`background-0.19.9.js` 新增消息处理 `await_download`（页面侧不参与）：
+`background-0.19.9.js` 新增消息处理 `await_artifact`（页面侧不参与）：
 
 ```js
 async function handleAwaitDownload(params) {
@@ -110,7 +110,7 @@ MV3 保活：循环里每 15 秒调一次 `chrome.runtime.getPlatformInfo()`，�
 [click 区间单选(wait_until=enabled)] [settle 700–1100ms]
 [type markFrom] [settle] [type markTo] [settle 800–1300ms]
 [click #exportButton  ← 去掉 expect_download，秒回]
-[await_download {since_ms: <点击发出时刻>, match: r"\.bib$", timeout_ms: 180000}]
+[await_artifact {since_ms: <点击发出时刻>, match: r"\.bib$", timeout_ms: 180000}]
 ```
 
 内核在发出 `click` 时记下 `click_sent_ms`，直接作为 `since_ms` 传给下一步（不依赖扩展跨调用的状态，
@@ -119,8 +119,8 @@ worker 被回收也不影响）。
 ## 5. 验证
 
 **单测/契约（0 额度）**
-1. `await_download` 允许 180 s，其余动词仍被 15 s 拒绝；
-2. 计划里 `await_download` 不计入网络动作（配额不变）；
+1. `await_artifact` 允许 180 s，其余动词仍被 15 s 拒绝；
+2. 计划里 `await_artifact` 不计入网络动作（配额不变）；
 3. `expect_download` 路径已不存在（grep 断言）；
 4. 500 条导出计划能通过两层校验且总和 ≤ 600 s。
 

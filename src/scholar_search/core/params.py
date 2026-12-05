@@ -12,7 +12,8 @@ MAX_TIMEOUT_MS = 15_000
 # A click that waits for a file is the one action allowed past the 15 s ceiling: Web of
 # Science will carry 1000 records in one export, and the file takes longer than that to
 # arrive (ADR 0024). Everything else stays at MAX_TIMEOUT_MS.
-MAX_DOWNLOAD_TIMEOUT_MS = 60_000
+# wait_download 的上限由 config.HARD.max_download_wait_ms 提供，这里只做导入期的兜底值。
+MAX_DOWNLOAD_WAIT_MS = 180_000
 # How much text one `type` action may carry.
 #
 # This is not a human-typing budget — `humanType` assigns `element.value` in a single
@@ -64,7 +65,9 @@ ALLOWED_KEYS: dict[str, frozenset[str]] = {
     # `expect_download` asks the extension to report the file a click produced. It is a
     # parameter of an existing verb rather than a tenth verb: the click had to happen
     # anyway to make the site export anything, so the file is the click's own outcome.
-    "click": frozenset({"selector", "wait_until", "timeout_ms", "expect_download"}),
+    "click": frozenset({"selector", "wait_until", "timeout_ms"}),
+    # 只读：读 chrome.downloads 的状态，不发起网络请求（ADR 0041）。
+    "await_artifact": frozenset({"since_ms", "match", "timeout_ms"}),
     "select": frozenset({"selector", "value"}),
     "read_html": frozenset(),
     "read_text": frozenset({"selector", "mode"}),
@@ -219,19 +222,27 @@ def validate_params(verb: str, params: Any) -> str | None:
             if params["wait_until"] not in CLICK_WAIT_UNTIL:
                 return "policy.params"
             budget = params.get("timeout_ms", 10_000)
-            ceiling = MAX_DOWNLOAD_TIMEOUT_MS if params.get("expect_download") else MAX_TIMEOUT_MS
+            ceiling = MAX_TIMEOUT_MS
             if (
                 not isinstance(budget, int)
                 or isinstance(budget, bool)
                 or not 0 <= budget <= ceiling
             ):
                 return "policy.params"
-        if (
-            verb == "click"
-            and "expect_download" in params
-            and not isinstance(params["expect_download"], bool)
-        ):
-            return "policy.params"
+        if verb == "await_artifact":
+            since = params.get("since_ms")
+            budget = params.get("timeout_ms", MAX_DOWNLOAD_WAIT_MS)
+            pattern = params.get("match", r"\.bib$")
+            if not isinstance(since, int) or isinstance(since, bool) or since <= 0:
+                return "policy.params"
+            if (
+                not isinstance(budget, int)
+                or isinstance(budget, bool)
+                or not 0 < budget <= MAX_DOWNLOAD_WAIT_MS
+            ):
+                return "policy.params"
+            if not isinstance(pattern, str) or not 0 < len(pattern) <= 200:
+                return "policy.params"
         if verb == "wait_for":
             timeout = params.get("timeout_ms", 10_000)
             if (

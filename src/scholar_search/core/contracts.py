@@ -33,6 +33,8 @@ Verb = Literal[
     "sleep",
     "snapshot",
     "await_gate_clear",
+    # 只读：查 chrome.downloads 的状态，不发起请求（ADR 0041）。
+    "await_artifact",
 ]
 
 VERBS: frozenset[str] = frozenset(
@@ -50,6 +52,8 @@ VERBS: frozenset[str] = frozenset(
         # Waits for a human to clear a verification page by watching the tab's title (ADR 0027).
         # It issues no request of its own: it reads what the browser already shows.
         "await_gate_clear",
+        # 只读：等一个下载产物落地，读的是浏览器已有的状态。
+        "await_artifact",
     }
 )
 

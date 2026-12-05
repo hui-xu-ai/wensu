@@ -1741,6 +1741,80 @@ async function onHostMessage(message, channel) {
     // died with `sleep failed: bridge.timeout (step 2/7)` on a page that had loaded
     // perfectly well. Waiting here instead costs exactly `params.ms` and cannot be
     // blocked by a slow page.
+    if (action === "await_artifact") {
+      // 等文件落地（ADR 0041）。只读：查 chrome.downloads，不发起任何请求。
+      // 判据全部来自动作本身：complete / interrupted，以及"点了但页面报错"的 rejected。
+      const since = Number(params && params.since_ms) || 0;
+      const pattern = String((params && params.match) || "\\\\.bib$");
+      let matcher;
+      try {
+        matcher = new RegExp(pattern, "i");
+      } catch (error) {
+        matcher = /\.bib$/i;
+      }
+      const budget = Math.min(Number((params && params.timeout_ms) || 180_000), 180_000);
+      const began = Date.now();
+      const deadline = began + budget;
+      const startedAfter = new Date(Math.max(0, since - 2_000)).toISOString();
+      while (Date.now() < deadline) {
+        const items = await chrome.downloads
+          .search({ startedAfter, limit: 25, orderBy: ["-startTime"] })
+          .catch(() => []);
+        const fresh = items.filter((item) => matcher.test(item.filename || ""));
+        const broken = fresh.find((item) => item.state === "interrupted");
+        if (broken) {
+          return reply({
+            ok: false,
+            error: "download.interrupted",
+            data: { state: "interrupted", filename: broken.filename || "", reason: broken.error || "" },
+            duration_ms: Date.now() - began,
+            url: current.url,
+          });
+        }
+        const done = fresh.find((item) => item.state === "complete");
+        if (done) {
+          return reply({
+            ok: true,
+            data: {
+              state: "complete",
+              filename: done.filename || "",
+              bytes: done.fileSize || done.bytesReceived || 0,
+            },
+            duration_ms: Date.now() - began,
+            url: current.url,
+          });
+        }
+        // 点了但一直没有新下载：站点多半拒绝了这次导出，去读对话框里的文案。
+        if (!fresh.length && Date.now() - since > 20_000) {
+          const text = await chrome.tabs
+            .sendMessage(current.id, { kind: "dialogError" })
+            .then((answer) => (answer && answer.text) || "")
+            .catch(() => "");
+          if (text) {
+            return reply({
+              ok: false,
+              error: "download.rejected",
+              data: { state: "rejected", reason: text },
+              duration_ms: Date.now() - began,
+              url: current.url,
+            });
+          }
+        }
+        // MV3 保活：每 15 秒一次平台信息调用，避免等待期间 worker 被回收。
+        if ((Date.now() - began) % 15_000 < 500) {
+          await chrome.runtime.getPlatformInfo().catch(() => null);
+        }
+        await new Promise((resolve) => setTimeout(resolve, 500));
+      }
+      return reply({
+        ok: false,
+        error: "download.timeout",
+        data: { state: "timeout" },
+        duration_ms: Date.now() - began,
+        url: current.url,
+      });
+    }
+
     if (action === "sleep") {
       const ms = Math.max(0, Math.min(Number(params && params.ms) || 0, 3_000));
       const began = Date.now();
