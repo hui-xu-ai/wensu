@@ -438,6 +438,289 @@
       }
     },
     {
+      "name": "wos_fetch",
+      "description": "Fetch a Web of Science batch into the local library. Fetch only.\n\n`query` is a WoS expression (`TS=(...) AND PY=(2024-2026)`); `year_from`/`year_to` are\nshorthand appended as `PY=(...)`. `order` asks the site to sort before reading, which\nonly the paged path can do — the answer reports `order_applied` / `order_source`.\n\nHow much is read, and whether the export file or the paged list is used, come from the\nsettings (ADR 0037). The whole batch is stored under `state/batches/` so\n`records_select` can filter it later at no cost.",
+      "inputSchema": {
+        "properties": {
+          "query": {
+            "title": "Query",
+            "type": "string"
+          },
+          "year_from": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Year From"
+          },
+          "year_to": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Year To"
+          },
+          "order": {
+            "anyOf": [
+              {
+                "enum": [
+                  "relevance",
+                  "date",
+                  "cited"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Order"
+          }
+        },
+        "required": [
+          "query"
+        ],
+        "title": "wos_fetchArguments",
+        "type": "object",
+        "additionalProperties": false
+      },
+      "outputSchema": {
+        "additionalProperties": true,
+        "title": "wos_fetchDictOutput",
+        "type": "object"
+      }
+    },
+    {
+      "name": "cnki_fetch",
+      "description": "Fetch a CNKI batch (pages of 50, up to the configured page count) into the library.",
+      "inputSchema": {
+        "properties": {
+          "query": {
+            "title": "Query",
+            "type": "string"
+          },
+          "year_from": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Year From"
+          },
+          "year_to": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Year To"
+          }
+        },
+        "required": [
+          "query"
+        ],
+        "title": "cnki_fetchArguments",
+        "type": "object",
+        "additionalProperties": false
+      },
+      "outputSchema": {
+        "additionalProperties": true,
+        "title": "cnki_fetchDictOutput",
+        "type": "object"
+      }
+    },
+    {
+      "name": "records_select",
+      "description": "Filter and sort a fetched batch. Local work only: no site request, no quota.\n\nRecords missing the field a filter needs are excluded and counted in\n`skipped_missing_field` — unknown never counts as a match. `sorted_within.records`\nsays how many records the ordering covered, so a locally ordered top-10 is not read as\na site-wide ranking.",
+      "inputSchema": {
+        "properties": {
+          "batch": {
+            "default": "latest",
+            "title": "Batch",
+            "type": "string"
+          },
+          "year_from": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Year From"
+          },
+          "year_to": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Year To"
+          },
+          "min_impact_factor": {
+            "anyOf": [
+              {
+                "minimum": 0,
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Min Impact Factor"
+          },
+          "min_citations": {
+            "anyOf": [
+              {
+                "minimum": 0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Min Citations"
+          },
+          "journal": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Journal"
+          },
+          "sort": {
+            "default": "none",
+            "enum": [
+              "none",
+              "citations",
+              "year",
+              "impact"
+            ],
+            "title": "Sort",
+            "type": "string"
+          },
+          "limit": {
+            "default": 20,
+            "description": "Records per page, 1..50.",
+            "maximum": 50,
+            "minimum": 1,
+            "title": "Limit",
+            "type": "integer"
+          },
+          "fields": {
+            "anyOf": [
+              {
+                "items": {
+                  "description": "A record field to keep. `url` and the quota pair are always kept.",
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Keep only these keys (`url` is always kept).",
+            "title": "Fields"
+          },
+          "include_abstract": {
+            "default": false,
+            "title": "Include Abstract",
+            "type": "boolean"
+          }
+        },
+        "title": "records_selectArguments",
+        "type": "object",
+        "additionalProperties": false
+      },
+      "outputSchema": {
+        "additionalProperties": true,
+        "title": "records_selectDictOutput",
+        "type": "object"
+      }
+    },
+    {
+      "name": "cnki_detail",
+      "description": "Fetch one or more CNKI records from their detail pages (the list carries no abstract).\n\nEach record costs one network action; a failure stays with its own record. A risk block\nstill stops everything, as everywhere else.",
+      "inputSchema": {
+        "properties": {
+          "urls": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Urls",
+            "type": "array"
+          },
+          "include_abstract": {
+            "default": false,
+            "title": "Include Abstract",
+            "type": "boolean"
+          },
+          "fields": {
+            "anyOf": [
+              {
+                "items": {
+                  "description": "A record field to keep. `url` and the quota pair are always kept.",
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Keep only these keys (`url` is always kept).",
+            "title": "Fields"
+          }
+        },
+        "required": [
+          "urls"
+        ],
+        "title": "cnki_detailArguments",
+        "type": "object",
+        "additionalProperties": false
+      },
+      "outputSchema": {
+        "additionalProperties": true,
+        "title": "cnki_detailDictOutput",
+        "type": "object"
+      }
+    },
+    {
       "name": "status",
       "description": "Session state: channels, cooldown, quota, bridge readiness.\n\n`brief` returns `version`, `bridge_ready`, `bridge_last_seen`, `quota_remaining`,\n`cooldown_until`, and the two extension fields (`extension_version`,\n`extension_version_mismatch`) — the cheapest way to see whether the build that\nanswers is the build that was installed. The full payload is about 500 tokens, more\nthan a search, and three of its blocks — `channel_capabilities`,\n`detail_capabilities`, `action_cost` — are static. Poll `brief` while planning and\nread the full answer once.\n\n**There is a local page for all of this.** `wensu ui` serves\n`http://127.0.0.1:19872/` (fixed address, bookmarkable): version alignment, the\nlocal library with in-page Markdown reading and page snapshots, per-tool switches,\nthe figure-capture switch and cleanup. Point the user at it instead of describing\nJSON — they cannot see this process's stdout, and the page shows the same facts on\none screen. The user should start it themselves (`wensu ui`, or the desktop\nlauncher the install writes), because an instance started by another program may\nlack write permission and its page will say `只读`.",
       "inputSchema": {

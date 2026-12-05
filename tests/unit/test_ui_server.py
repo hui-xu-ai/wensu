@@ -15,7 +15,7 @@ from pathlib import Path
 
 import pytest
 
-from scholar_search import __version__
+from scholar_search import __version__, settings
 from scholar_search.ui import server as ui
 
 
@@ -181,7 +181,8 @@ def test_tools_endpoint_reports_measured_schema_cost(server: ui.UiServer) -> Non
     assert status == 200
     payload = json.loads(body)
     assert len(payload["tools"]) == len(ui.TOOL_COSTS)
-    assert sum(1 for tool in payload["tools"] if tool["enabled"]) == 5
+    # The recommendation set changed in 0.19.2 (ADR 0037): per-channel fetch + local select.
+    assert sum(1 for tool in payload["tools"] if tool["enabled"]) == len(settings.RECOMMENDED_TOOLS)
 
 
 def test_settings_round_trip(server: ui.UiServer) -> None:

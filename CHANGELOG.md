@@ -4,6 +4,22 @@ All notable changes to this project are documented here.
 Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 Versioning: [Semantic Versioning](https://semver.org/).
 
+## [0.19.2] - 2026-12-05
+
+### Added — 抓取与本地筛选分离（ADR 0037 第一批）
+
+- `wos_fetch` / `cnki_fetch`：只抓取，整批落盘 `state/batches/<id>.json`，带
+  `channel/mode/fetched/total/total_source/impact_source/abstracts_present` 元数据；
+- `records_select`：纯本地筛选与排序（0 配额），缺字段排除并计入 `skipped_missing_field`，
+  `sorted_within` 说明排序覆盖了多少条；
+- `cnki_detail`：知网详情（列表无摘要），支持单条与批量，逐条回报成功/失败；
+- 旧 `search` / `detail` / `detail_many` 保留一个版本，推荐集合改为新工具。
+
+### Fixed — 抓取模式被丢弃
+
+`service` 以"渠道是否有 `parse_export`"判断读法，WoS 永远有，于是设置成抓取模式后仍索要导出
+文件（实测 `ACTION_EXPORT_MISSING`，扣 4 次额度），抓回的响应被丢弃。改由渠道自报
+`uses_export()`。修复后实测抓取 50 条、摘要 3/3 条（883–1509 字符）。
 ## [0.19.1] - 2026-12-05
 
 ### Fixed — 0.19.0 让知网检索直接报错

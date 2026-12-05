@@ -50,6 +50,10 @@ MAX_LIBRARY_RECORDS = 500
 TOOL_COSTS: tuple[tuple[str, str, int], ...] = (
     # Measured 2026-12-05: (name + description + inputSchema) chars / 3.5, with every tool
     # enabled. Re-measure after touching a docstring — the page claims these are real.
+    ("wos_fetch", "Web of Science 整批抓取（导出或翻页）", 331),
+    ("cnki_fetch", "知网整批抓取（翻页）", 146),
+    ("records_select", "本地筛选与排序已抓批次", 510),
+    ("cnki_detail", "知网详情（列表无摘要）", 246),
     ("search", "题录检索（CNKI / Web of Science）", 1345),
     ("detail_many", "批量取详情，逐条串行", 562),
     ("detail", "单条详情（摘要 / 卷期页 / DOI）", 520),

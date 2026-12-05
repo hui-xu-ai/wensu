@@ -31,6 +31,10 @@ ENV_SETTINGS = "SCHOLAR_SEARCH_SETTINGS"
 # Must match the decorators in `server.py`; `tests/unit/test_settings.py` compares this
 # against `schemas/tools.json` so the two cannot drift.
 MCP_TOOL_NAMES: tuple[str, ...] = (
+    "wos_fetch",
+    "cnki_fetch",
+    "cnki_detail",
+    "records_select",
     "search",
     "detail",
     "detail_many",
@@ -44,7 +48,14 @@ MCP_TOOL_NAMES: tuple[str, ...] = (
 )
 
 # The set the wizard and the docs recommend: the five an agent actually needs.
-RECOMMENDED_TOOLS: tuple[str, ...] = ("search", "detail", "detail_many", "page_read", "page2md")
+RECOMMENDED_TOOLS: tuple[str, ...] = (
+    "wos_fetch",
+    "cnki_fetch",
+    "cnki_detail",
+    "records_select",
+    "page_read",
+    "page2md",
+)
 
 FIGURE_MODES: tuple[str, ...] = ("cdp", "mhtml", "off")
 MIN_SETTLE_MS = 300

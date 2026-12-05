@@ -56,25 +56,28 @@ def schemas() -> dict[str, dict[str, Any]]:
     return _schemas()
 
 
-def test_the_ten_tools_are_advertised(schemas: dict[str, dict[str, Any]]) -> None:
-    # `snapshot` is the sixth: it saves the open tab and spends no quota (ADR 0018).
-    # `page2md` is the eighth: it converts that capture in-process, so the last link of
-    # "read the paper" no longer needs a shell (2026-11-24).
-    # `warm_up` is the ninth: it opens one kept tab per publisher so a person can clear the
-    # verification pages before a batch (ADR 0028).
-    # `navigation_status` is the tenth: it reports what the shared ledger knows about an action
-    # whose caller gave up, without a browser action and without quota (protocol-lease.md).
+def test_the_tool_surface_is_the_documented_one(schemas: dict[str, dict[str, Any]]) -> None:
+    """The advertised surface, by name.
+
+    0.19.2 adds the per-channel fetch tools and local selection (ADR 0037) while the old
+    `search` / `detail` / `detail_many` stay for one release.
+    """
+
     assert set(schemas) == {
         "search",
         "detail",
         "detail_many",
-        "export",
         "page_read",
+        "page2md",
+        "export",
+        "status",
+        "snapshot",
         "warm_up",
         "navigation_status",
-        "snapshot",
-        "page2md",
-        "status",
+        "wos_fetch",
+        "cnki_fetch",
+        "cnki_detail",
+        "records_select",
     }
 
 

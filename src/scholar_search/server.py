@@ -10,6 +10,7 @@ from mcp.server.fastmcp import FastMCP
 from pydantic import Field
 
 from . import __version__, library, settings
+from .core import batches
 from .core.contracts import MAX_LIMIT, MAX_PAGE, MAX_RECORDS, MIN_PAGE, Record, SearchQuery
 from .core.errors import (
     ActionError,
@@ -990,6 +991,191 @@ def build_server(service: ScholarService) -> FastMCP:
         """
 
         return service.page2md(mhtml_path=mhtml_path, out_dir=out_dir)
+
+    def _fetch(
+        channel: str,
+        query: str,
+        year_from: int | None,
+        year_to: int | None,
+        order: Literal["relevance", "date", "cited"] | None,
+    ) -> dict[str, Any]:
+        """一次抓取，读法由设置决定（ADR 0037）。
+
+        整批落盘，不按 `limit` 截断：截断是展示问题，属于 `records_select`，在这里做等于
+        把调用方付过费的数据悄悄丢掉。
+        """
+
+        limits = _fetch_limits()
+        if channel == "cnki":
+            request = SearchQuery(
+                text=query,
+                channel="cnki",
+                year_from=year_from,
+                year_to=year_to,
+                limit=MAX_LIMIT,
+                include_abstract=True,
+                records_from=1,
+                records_to=int(limits["pages"]) * 50,
+            )
+        else:
+            export = limits["mode"] == "export"
+            request = SearchQuery(
+                text=query,
+                channel="webofscience",
+                year_from=year_from,
+                year_to=year_to,
+                limit=MAX_LIMIT,
+                include_abstract=True,
+                sort="date" if order == "date" else "citation" if order == "cited" else "relevance",
+                records_from=1 if export else None,
+                records_to=int(limits["batch"]) if export else None,
+            )
+        before = _quota(service)
+        try:
+            page = service.search(request)
+        except (RiskBlocked, ScholarSearchError) as error:
+            after = _quota(service)
+            charged = (before - after) if before is not None and after is not None else 0
+            return _payload(error, channel=channel, quota_charged=max(0, charged))
+        after = _quota(service)
+        records = [record.to_dict() for record in page.records]
+        abstracts = sum(1 for record in records if (record.get("abstract") or "").strip())
+        mode = str(limits["mode"]) if channel == "webofscience" else "capture"
+        meta = {
+            "channel": channel,
+            "mode": mode,
+            "fetched": len(records),
+            "total": page.total,
+            "total_source": "site" if page.total is not None else "unknown",
+            "impact_source": "jcr" if mode == "export" and channel == "webofscience" else "site",
+            "abstracts_present": f"{abstracts}/{len(records)}",
+            "query": query,
+        }
+        stored = batches.save(records, meta)
+        site_order = bool(order) and mode == "capture" and channel == "webofscience"
+        return {
+            "status": "ok",
+            "batch": stored["batch"],
+            "path": stored["path"],
+            "fetched": len(records),
+            "total": page.total,
+            "meta": meta,
+            "order_applied": site_order,
+            "order_source": "site" if site_order else "none",
+            "quota_charged": (
+                max(0, before - after) if before is not None and after is not None else 0
+            ),
+            "quota_remaining": after,
+            "next": "用 records_select(batch=…) 在本地筛选，不再消耗额度。",
+        }
+
+    @mcp.tool()
+    def wos_fetch(
+        query: str,
+        year_from: int | None = None,
+        year_to: int | None = None,
+        order: Literal["relevance", "date", "cited"] | None = None,
+    ) -> dict[str, Any]:
+        """Fetch a Web of Science batch into the local library. Fetch only.
+
+        `query` is a WoS expression (`TS=(...) AND PY=(2024-2026)`); `year_from`/`year_to` are
+        shorthand appended as `PY=(...)`. `order` asks the site to sort before reading, which
+        only the paged path can do — the answer reports `order_applied` / `order_source`.
+
+        How much is read, and whether the export file or the paged list is used, come from the
+        settings (ADR 0037). The whole batch is stored under `state/batches/` so
+        `records_select` can filter it later at no cost.
+        """
+
+        return _fetch("webofscience", query, year_from, year_to, order)
+
+    @mcp.tool()
+    def cnki_fetch(
+        query: str,
+        year_from: int | None = None,
+        year_to: int | None = None,
+    ) -> dict[str, Any]:
+        """Fetch a CNKI batch (pages of 50, up to the configured page count) into the library."""
+
+        return _fetch("cnki", query, year_from, year_to, None)
+
+    @mcp.tool()
+    def records_select(
+        batch: str = "latest",
+        year_from: int | None = None,
+        year_to: int | None = None,
+        min_impact_factor: Annotated[float, Field(ge=0)] | None = None,
+        min_citations: Annotated[int, Field(ge=0)] | None = None,
+        journal: str | None = None,
+        sort: Literal["none", "citations", "year", "impact"] = "none",
+        limit: PageSize = 20,
+        fields: Annotated[
+            list[FieldName] | None,
+            Field(default=None, description="Keep only these keys (`url` is always kept)."),
+        ] = None,
+        include_abstract: bool = False,
+    ) -> dict[str, Any]:
+        """Filter and sort a fetched batch. Local work only: no site request, no quota.
+
+        Records missing the field a filter needs are excluded and counted in
+        `skipped_missing_field` — unknown never counts as a match. `sorted_within.records`
+        says how many records the ordering covered, so a locally ordered top-10 is not read as
+        a site-wide ranking.
+        """
+
+        try:
+            batch_id, payload = batches.load(None if batch in ("", "latest") else batch)
+        except (FileNotFoundError, ValueError) as error:
+            return {"status": "error", "code": "NO_BATCH", "message": str(error)}
+        meta = payload.get("meta") or {}
+        result = batches.select(
+            list(payload.get("records") or []),
+            year_from=year_from,
+            year_to=year_to,
+            min_impact_factor=min_impact_factor,
+            min_citations=min_citations,
+            journal=journal,
+            sort=sort,
+            limit=limit,
+            fields=list(fields) if fields else None,
+            include_abstract=include_abstract,
+        )
+        result["status"] = "ok"
+        result["batch"] = batch_id
+        result["meta"] = meta
+        result["sorted_within"]["of_total"] = meta.get("total")
+        return result
+
+    @mcp.tool()
+    def cnki_detail(
+        urls: list[str],
+        include_abstract: bool = False,
+        fields: Annotated[
+            list[FieldName] | None,
+            Field(default=None, description="Keep only these keys (`url` is always kept)."),
+        ] = None,
+    ) -> dict[str, Any]:
+        """Fetch one or more CNKI records from their detail pages (the list carries no abstract).
+
+        Each record costs one network action; a failure stays with its own record. A risk block
+        still stops everything, as everywhere else.
+        """
+
+        results: list[dict[str, Any]] = []
+        for url in urls:
+            answer = detail(
+                url=url, channel="cnki", include_abstract=include_abstract, fields=fields
+            )
+            if answer.get("status") == "blocked":
+                return {**answer, "results": results}
+            results.append({"url": url, "ok": answer.get("status") != "error", "record": answer})
+        ok = sum(1 for item in results if item["ok"])
+        return {
+            "status": "ok",
+            "ok_count": ok,
+            "failed_count": len(results) - ok,
+            "results": results,
+        }
 
     @mcp.tool()
     def status(brief: bool = False) -> dict[str, Any]:
