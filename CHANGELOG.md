@@ -4,6 +4,15 @@ All notable changes to this project are documented here.
 Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 Versioning: [Semantic Versioning](https://semver.org/).
 
+## [0.19.5] - 2026-12-05
+
+### Fixed — 工具页仍列着已下线的三个开关
+
+0.19.4 把 `search` / `detail` / `detail_many` 从工具面移除，但设置页的 token 表还留着这三行，
+点了没有任何作用。现在只列实际注册的 11 个工具。
+
+已知未完成（下一版）：计划预算从"功能闸门"改为纯兜底（上限 600 秒并删掉两处因预算的拒绝）、
+导出路径恢复站点排序并实测、设置页补齐摘要与影响因子来源的说明。
 ## [0.19.4] - 2026-12-05
 
 ### Removed — 旧入口下线，工具面按渠道收敛（ADR 0037 第二批）
