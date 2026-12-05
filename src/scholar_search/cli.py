@@ -385,6 +385,11 @@ def main(argv: Sequence[str] | None = None) -> int:
                 "next           : wensu browser start  "
                 "(then load the unpacked extension once if the toolbar icon is missing)"
             )
+        # Setup is the command people run right after upgrading, so this is where the page
+        # gets discovered — otherwise it only exists for whoever read the changelog.
+        print()
+        print("settings page : wensu ui  ->  http://127.0.0.1:19872/")
+        print("                (versions, local library, reading, tool switches, cleanup)")
         return code
 
     if args.command == "export":

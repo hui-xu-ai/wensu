@@ -283,6 +283,7 @@ def render_tools(
     warnings: Sequence[str],
     tab: str = "tools",
     saved: bool = False,
+    skills: Sequence[Mapping[str, str]] = (),
 ) -> str:
     tools = list(tools)
     enabled = [tool for tool in tools if tool.get("enabled")]
@@ -311,8 +312,27 @@ def render_tools(
 <div class="toolbar" style="margin-top:12px">
 <button class="primary">保存</button>
 <span class="sub">推荐集合：{escape(", ".join(recommended))}</span>
-</div></form>"""
+</div></form>
+<h3 style="margin:22px 0 4px; font-size:14px">内置技能（不是工具）</h3>
+<p class="hint">技能是文件：只在 agent 判断需要时才读进上下文，**不产生常驻开销**，所以这里没有开关。
+工具则是每次请求都随前缀付费——这就是上面那张表存在的理由。</p>
+{_skill_rows(skills)}"""
     return _shell("工具", "MCP", tab, body)
+
+
+def _skill_rows(skills: Sequence[Mapping[str, str]]) -> str:
+    if not skills:
+        return '<p class="sub">这个安装没有带技能文件。</p>'
+    rows = "".join(
+        f"<tr><td><code>{escape(str(skill.get('name') or ''))}</code></td>"
+        f"<td>{escape(str(skill.get('description') or ''))}</td>"
+        f"<td><code>{escape(str(skill.get('path') or ''))}</code></td></tr>"
+        for skill in skills
+    )
+    return (
+        "<table><thead><tr><th>技能</th><th>何时会被读到</th><th>路径</th></tr></thead>"
+        f"<tbody>{rows}</tbody></table>"
+    )
 
 
 def render_capture(

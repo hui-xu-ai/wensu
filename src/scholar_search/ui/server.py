@@ -48,17 +48,47 @@ MAX_LIBRARY_RECORDS = 500
 # endpoint that shows them so the number a user sees is the number that was measured,
 # not an estimate invented by the page.
 TOOL_COSTS: tuple[tuple[str, str, int], ...] = (
-    ("search", "题录检索（CNKI / Web of Science）", 2192),
-    ("page_read", "在已登录浏览器里打开文章页并判定全文", 989),
-    ("detail_many", "批量取详情，逐条串行", 464),
-    ("detail", "单条详情（摘要 / 卷期页 / DOI）", 439),
-    ("export", "题录导出 RIS / EndNote / CSV / Markdown", 268),
-    ("warm_up", "每出版社开一个标签页，供人工过验证", 256),
-    ("navigation_status", "查某次导航是否真发出（只读账本）", 246),
-    ("page2md", "已存页面转 Markdown + 结构索引", 238),
-    ("status", "会话状态、额度、桥接", 197),
-    ("snapshot", "把当前打开的页面存成 MHTML", 187),
+    # Measured 2026-12-05: (name + description + inputSchema) chars / 3.5, with every tool
+    # enabled. Re-measure after touching a docstring — the page claims these are real.
+    ("search", "题录检索（CNKI / Web of Science）", 1345),
+    ("detail_many", "批量取详情，逐条串行", 562),
+    ("detail", "单条详情（摘要 / 卷期页 / DOI）", 520),
+    ("page_read", "在已登录浏览器里打开文章页并判定全文", 438),
+    ("status", "会话状态、额度、桥接", 430),
+    ("export", "题录导出 RIS / EndNote / CSV / Markdown", 319),
+    ("warm_up", "每出版社开一个标签页，供人工过验证", 313),
+    ("navigation_status", "查某次导航是否真发出（只读账本）", 299),
+    ("page2md", "已存页面转 Markdown + 结构索引", 287),
+    ("snapshot", "把当前打开的页面存成 MHTML", 227),
 )
+
+
+def bundled_skills() -> list[dict[str, str]]:
+    """The SKILL.md files this install ships: name and the line that makes an agent read it.
+
+    Skills cost nothing until they are read, which is exactly why they are listed apart from
+    the tools on the page — one is a prefix tax, the other is a bookshelf.
+    """
+
+    from ..assets import skills_root
+
+    root = skills_root()
+    if root is None:
+        return []
+    found: list[dict[str, str]] = []
+    for entry in sorted(root.iterdir()):
+        skill = entry / "SKILL.md"
+        if not skill.is_file():
+            continue
+        head = skill.read_text(encoding="utf-8", errors="replace").split("---")
+        summary = ""
+        block = head[1] if len(head) > 2 else ""
+        for line in block.splitlines():
+            if line.startswith("description:"):
+                summary = line.split(":", 1)[1].strip()
+                break
+        found.append({"name": entry.name, "description": summary, "path": str(skill)})
+    return found
 
 
 def _state_dir() -> Path:
@@ -514,7 +544,12 @@ def _handler_class(home: Path | None, port_holder: dict[str, int]) -> type[BaseH
                 ]
                 self._html(
                     render.render_tools(
-                        tools, list(settings.RECOMMENDED_TOOLS), loaded.warnings, tab, saved
+                        tools,
+                        list(settings.RECOMMENDED_TOOLS),
+                        loaded.warnings,
+                        tab,
+                        saved,
+                        skills=bundled_skills(),
                     )
                 )
                 return

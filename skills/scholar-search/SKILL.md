@@ -490,3 +490,97 @@ wensu 图标再试。**不要重启一个已经在工作的浏览器。**
 - 不要为了「多拿点数据」把 `limit` 拉到 50 再本地截断；
 - 不要把 `blocked` 解释成「稍后再试」；
 - 不要把中文 query 发去 WoS（或反之）然后报告「无结果」。
+
+## 参数细读（原工具描述）
+
+从 MCP 工具描述里搬过来的内容：这些只在真的要检索时才需要，留在工具描述里会让每次请求都多付约 1,300 tokens。
+
+```text
+Search a channel for bibliographic records. Read-only.
+ **The local library is consulted first.** A query that names a DOI already under
+`pages/`, or a title fragment that matches a stored one, is answered from disk with
+`source: "local"` and costs no quota. Pass `force_network: true` to go to the site
+anyway. Local records carry `path` and `md` so the page can be opened directly.
+ channel: "cnki" (default; Chinese literature, Chinese queries) or
+"webofscience" (English literature; also accepts a Web of Science expression
+such as TS=(ionic AND actuator) AND PY=(2021-2026) — with no year range the
+last five years are applied inside the expression).
+ Returns a shortlist by default: abstracts are omitted unless
+include_abstract is true, and sort_by / min_citations / sources_only filter
+locally without any browser action. For the full record call detail(url), which
+infers the channel from the URL.
+ **Whether `detail` is free depends on the channel.** A Web of Science search
+captures full records, so a following `detail` is served from the cache at no
+cost; a CNKI search captures only the list, so the first `detail` for a record
+still needs one network action. Asking twice for the same record is always
+free.
+ An empty records list is a normal answer, not a failure: read `total` and
+`dropped_year` before concluding that a topic has no papers.
+ **To get more records, the channel decides which lever exists.** Web of
+Science has `exclude_ut`: pass back the UT values you already have (the last
+segment of each record's `url`) and the same query returns the records you
+have not seen. Do that rather than asking for a deeper `page` — each
+exclusion call is one independent request, while each page turn re-submits the
+query and keeps a result list open. CNKI has no exclusion field, so `page` is
+how you go further there.
+ **`total` is the site's count for the query, before any local filter.** With
+a year range applied, `total: 363` alongside nine records does NOT mean
+"363 papers in that year" — it means the site matched 363 and this page lost
+11 of its 20 to the year filter. `filters.year_scope: "page"` says so
+explicitly, and `filters.dropped.year` gives the count. To get a year-accurate
+total, put the year in the query (`PY=(2026)` on Web of Science,
+`SU='x' and 年='2026'` on CNKI) or use `site_sort=date` and read the newest
+page. `empty_reason: "all_dropped_by_year"` is the case where the whole page
+was filtered away.
+ Three numbers, read together, answer "how much is there and how much did I get":
+`total` is what the site says it matched, `fetched` is how many records the
+capture actually held (before this tool's own filters), and `returned` is what
+this answer holds. `total: 5000, fetched: 50` means the site has thousands and
+one screen was read — fetch more with `exclude_ut` (Web of Science) or `page`
+(CNKI). `total: 45, fetched: 45, returned: 40` means the fetch was complete and
+the year filter trimmed the answer; `truncated` is false, because nothing the
+site matched is missing. **`truncated: null` means the channel cannot say** — Web
+of Science answers from a BibTeX export, which carries the records but not the
+site's hit count, so its `total` is null too. Read `fetched` there.
+ min_impact_factor is honoured by channels that ship journal metrics
+(currently webofscience); records whose journal has no metric are dropped,
+which lowers recall by design.
+ Two parameters sort and they are not interchangeable:
+ * `site_sort` (`relevance` / `date` / `citation`) asks the site to re-sort.
+  That is two extra clicks and costs quota. **`relevance` does not click
+  anything**: it means "leave the site's own order alone", and the site's
+  default is often date-descending, so a "relevance" search can come back as
+  the newest papers. `effective_sort` in the answer says which of the two
+  happened (`"site-default"`, `"date"` or `"citation"`).
+* `local_sort` (`none` / `citations` / `year`) re-orders the page already in
+  hand: free, no browser action, no quota.
+ **Which parameters cost a fetch.** The fetched page is cached as the site
+returned it, and every local view is derived from it, so these are free even
+when they change: `limit`, `include_abstract`, `sort_by` / `local_sort`,
+`min_citations`, `min_impact_factor`, `sources_only`, `fields`. These are a
+different request and cost a fetch: `query`, `channel`, `site_sort`, `page`,
+`year_from` / `year_to`, `exclude_ut`.
+ The older names `sort` and `sort_by` still work and mean the same thing; the
+new names say which one is which.
+ `fields` projects each record to the listed keys (plus `url`, which `detail`
+needs). `include_abstract` on 25 rows is tens of kilobytes; most callers want
+a title, a year and a DOI.
+ `count_only` drops `records` entirely and returns the count plus the
+diagnostics that explain it. Testing whether an expression parses and matches
+anything should not cost a full page of context: the recorded advice was
+`limit: 1, fields: ["title"]`, which still returns a record.
+```
+
+## 分页与导出的原文说明
+
+从 `search` 参数描述里搬过来的内容（留在 schema 里每次请求都要付费）：
+
+```text
+"Records to leave out, by UT identifier (Web of Science only). Use it " "to hide records you already have, not to go deeper: `records_from`/" "`records_to` read a range straight out of one export. Each call is an " "independent request and the set shrinks predictably (38 records, " "exclude 5 → total 33). `page` still exists for channels without an " "exclusion field."
+
+"First record to read, 1-based. Use it with " "`records_to` to read 1000 hits from one export instead of twenty " "fifty-record pages: `records_from=1, records_to=1000`, then " "`records_from=1001`. One export carries at most 1000 — the site " "allows 1000, but a bigger file misses the 15 s a single action may " "wait for its download (ADR 0024). `total` stays null for " "a range read: an export says how many records it carries, not how " "many the query matched. Mutually exclusive with `page`."
+
+"Last record to read, inclusive. Defaults to `records_from` when only " "the start is given."
+
+"Keep only these keys. `url` and the quota pair are always kept, " "so a projected record can still be followed."
+```

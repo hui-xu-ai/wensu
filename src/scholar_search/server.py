@@ -513,12 +513,8 @@ def build_server(service: ScholarService) -> FastMCP:
             Field(
                 default=None,
                 description=(
-                    "Records to leave out, by UT identifier (Web of Science only). Use it "
-                    "to hide records you already have, not to go deeper: `records_from`/"
-                    "`records_to` read a range straight out of one export. Each call is an "
-                    "independent request and the set shrinks predictably (38 records, "
-                    "exclude 5 → total 33). `page` still exists for channels without an "
-                    "exclusion field."
+                    "UT values to hide (Web of Science). The way to get more records on "
+                    "that channel; `page` is the CNKI equivalent."
                 ),
             ),
         ] = None,
@@ -528,14 +524,8 @@ def build_server(service: ScholarService) -> FastMCP:
                 default=None,
                 ge=1,
                 description=(
-                    "First record to read, 1-based. Use it with "
-                    "`records_to` to read 1000 hits from one export instead of twenty "
-                    "fifty-record pages: `records_from=1, records_to=1000`, then "
-                    "`records_from=1001`. One export carries at most 1000 — the site "
-                    "allows 1000, but a bigger file misses the 15 s a single action may "
-                    "wait for its download (ADR 0024). `total` stays null for "
-                    "a range read: an export says how many records it carries, not how "
-                    "many the query matched. Mutually exclusive with `page`."
+                    "Read a range out of one export (1-based, 1000 max per call). "
+                    "Mutually exclusive with `page`; `total` stays null for a range read."
                 ),
             ),
         ] = None,
@@ -544,20 +534,14 @@ def build_server(service: ScholarService) -> FastMCP:
             Field(
                 default=None,
                 ge=1,
-                description=(
-                    "Last record to read, inclusive. Defaults to `records_from` when only "
-                    "the start is given."
-                ),
+                description=("Last record of the range; defaults to `records_from`."),
             ),
         ] = None,
         fields: Annotated[
             list[FieldName] | None,
             Field(
                 default=None,
-                description=(
-                    "Keep only these keys. `url` and the quota pair are always kept, "
-                    "so a projected record can still be followed."
-                ),
+                description=("Project records to these keys (`url` and the quota pair are kept)."),
             ),
         ] = None,
         count_only: bool = False,
@@ -565,93 +549,26 @@ def build_server(service: ScholarService) -> FastMCP:
     ) -> dict[str, Any]:
         """Search a channel for bibliographic records. Read-only.
 
-        **The local library is consulted first.** A query that names a DOI already under
-        `pages/`, or a title fragment that matches a stored one, is answered from disk with
-        `source: "local"` and costs no quota. Pass `force_network: true` to go to the site
-        anyway. Local records carry `path` and `md` so the page can be opened directly.
+        The local library is consulted first: a query naming a DOI already under `pages/`
+        or a title fragment matching a stored title is answered from disk
+        (`source: "local"`, 0 quota). Pass `force_network: true` to search the site anyway.
 
-        channel: "cnki" (default; Chinese literature, Chinese queries) or
-        "webofscience" (English literature; also accepts a Web of Science expression
-        such as TS=(ionic AND actuator) AND PY=(2021-2026) — with no year range the
-        last five years are applied inside the expression).
+        `channel`: "cnki" (Chinese) or "webofscience" (English; accepts a WoS expression
+        such as `TS=(ionic AND actuator) AND PY=(2021-2026)`).
 
-        Returns a shortlist by default: abstracts are omitted unless
-        include_abstract is true, and sort_by / min_citations / sources_only filter
-        locally without any browser action. For the full record call detail(url), which
-        infers the channel from the URL.
+        Changing `query` / `channel` / `site_sort` / `page` / `year_from` / `year_to` /
+        `exclude_ut` costs a fetch; `limit`, `include_abstract`, `sort_by`, `min_citations`,
+        `min_impact_factor`, `sources_only` and `fields` only re-shape the page already in
+        hand and are free. `count_only` answers "does this query match anything" for one
+        small payload.
 
-        **Whether `detail` is free depends on the channel.** A Web of Science search
-        captures full records, so a following `detail` is served from the cache at no
-        cost; a CNKI search captures only the list, so the first `detail` for a record
-        still needs one network action. Asking twice for the same record is always
-        free.
+        Read `total` / `fetched` / `returned` together: `total` is the site's count before
+        this tool's own filters, `fetched` is what the capture held, `returned` is what
+        this answer carries. `truncated: null` means the channel cannot say.
 
-        An empty records list is a normal answer, not a failure: read `total` and
-        `dropped_year` before concluding that a topic has no papers.
-
-        **To get more records, the channel decides which lever exists.** Web of
-        Science has `exclude_ut`: pass back the UT values you already have (the last
-        segment of each record's `url`) and the same query returns the records you
-        have not seen. Do that rather than asking for a deeper `page` — each
-        exclusion call is one independent request, while each page turn re-submits the
-        query and keeps a result list open. CNKI has no exclusion field, so `page` is
-        how you go further there.
-
-        **`total` is the site's count for the query, before any local filter.** With
-        a year range applied, `total: 363` alongside nine records does NOT mean
-        "363 papers in that year" — it means the site matched 363 and this page lost
-        11 of its 20 to the year filter. `filters.year_scope: "page"` says so
-        explicitly, and `filters.dropped.year` gives the count. To get a year-accurate
-        total, put the year in the query (`PY=(2026)` on Web of Science,
-        `SU='x' and 年='2026'` on CNKI) or use `site_sort=date` and read the newest
-        page. `empty_reason: "all_dropped_by_year"` is the case where the whole page
-        was filtered away.
-
-        Three numbers, read together, answer "how much is there and how much did I get":
-        `total` is what the site says it matched, `fetched` is how many records the
-        capture actually held (before this tool's own filters), and `returned` is what
-        this answer holds. `total: 5000, fetched: 50` means the site has thousands and
-        one screen was read — fetch more with `exclude_ut` (Web of Science) or `page`
-        (CNKI). `total: 45, fetched: 45, returned: 40` means the fetch was complete and
-        the year filter trimmed the answer; `truncated` is false, because nothing the
-        site matched is missing. **`truncated: null` means the channel cannot say** — Web
-        of Science answers from a BibTeX export, which carries the records but not the
-        site's hit count, so its `total` is null too. Read `fetched` there.
-
-        min_impact_factor is honoured by channels that ship journal metrics
-        (currently webofscience); records whose journal has no metric are dropped,
-        which lowers recall by design.
-
-        Two parameters sort and they are not interchangeable:
-
-        * `site_sort` (`relevance` / `date` / `citation`) asks the site to re-sort.
-          That is two extra clicks and costs quota. **`relevance` does not click
-          anything**: it means "leave the site's own order alone", and the site's
-          default is often date-descending, so a "relevance" search can come back as
-          the newest papers. `effective_sort` in the answer says which of the two
-          happened (`"site-default"`, `"date"` or `"citation"`).
-        * `local_sort` (`none` / `citations` / `year`) re-orders the page already in
-          hand: free, no browser action, no quota.
-
-        **Which parameters cost a fetch.** The fetched page is cached as the site
-        returned it, and every local view is derived from it, so these are free even
-        when they change: `limit`, `include_abstract`, `sort_by` / `local_sort`,
-        `min_citations`, `min_impact_factor`, `sources_only`, `fields`. These are a
-        different request and cost a fetch: `query`, `channel`, `site_sort`, `page`,
-        `year_from` / `year_to`, `exclude_ut`.
-
-        The older names `sort` and `sort_by` still work and mean the same thing; the
-        new names say which one is which.
-
-        `fields` projects each record to the listed keys (plus `url`, which `detail`
-        needs). `include_abstract` on 25 rows is tens of kilobytes; most callers want
-        a title, a year and a DOI.
-
-        `count_only` drops `records` entirely and returns the count plus the
-        diagnostics that explain it. Testing whether an expression parses and matches
-        anything should not cost a full page of context: the recorded advice was
-        `limit: 1, fields: ["title"]`, which still returns a record.
-        """
+        More records: `exclude_ut` on Web of Science (pass the UT values you already have),
+        `page` on CNKI. Parameter-by-parameter detail lives in the bundled `scholar-search`
+        skill."""
 
         # The explicit names win; the older ones remain as aliases.
         effective_site_sort = site_sort if site_sort is not None else sort
@@ -729,10 +646,7 @@ def build_server(service: ScholarService) -> FastMCP:
             list[FieldName] | None,
             Field(
                 default=None,
-                description=(
-                    "Keep only these keys. `url` and the quota pair are always kept, "
-                    "so a projected record can still be followed."
-                ),
+                description=("Project records to these keys (`url` and the quota pair are kept)."),
             ),
         ] = None,
     ) -> dict[str, Any]:
@@ -943,53 +857,20 @@ def build_server(service: ScholarService) -> FastMCP:
     ) -> dict[str, Any]:
         """Open a publisher article page and say whether it holds the full text.
 
-        Give `doi` (preferred — it also decides the publisher) or an article `url`. The
-        browser opens that address directly, then saves the page as MHTML. Quota is charged per
-        navigation: one `goto` is **1** unit and the capture is free, so a direct read costs 1 —
-        a build that opens the publisher's home page first costs 2, and a challenge wall costs
-        only the navigations that ran. `quota_charged` / `quota_reason` say what it was.
+        Give `doi` (preferred: it picks the publisher) or `url`. One navigation is 1 quota
+        unit; a challenge wall costs 1 and returns `status: "blocked"` with
+        `full_text_reason: "verification_timeout"` — ask the user to clear it in the wensu
+        browser window, then call again with the same DOI (it resumes that tab, no new
+        navigation).
 
-        `assets: true` also asks the extension for the **figure bytes the browser already
-        downloaded** (CDP `Network.getResponseBody`, ADR 0032): they are written to
-        `<page_dir>/assets/` and `figures` reports `{saved, bytes, skipped}` — `skipped` names
-        the images that could not be read, so a missing figure never reads as "no figure".
-        Off by default: the extension needs the `debugger` permission for it.
+        `assets: true` also saves the figures the browser downloaded into
+        `pages/<DOI>/assets/` (needs the extension's debugger permission); `assets: null`
+        follows the local page's capture switch. `full_text_reason` distinguishes
+        `paywall` / `pdf_only` / `abstract_only` / `doi_not_found` / `unsupported_site`,
+        none of which proves this browser lacks institutional access.
 
-        Read `full_text` first: it is `true` only when the article body was actually read. When it
-        is `false`, `full_text_reason` says why — `paywall`, `pdf_only`, `abstract_only`,
-        `doi_not_found`, `unsupported_site` or `blocked` — and **none of those is proof that this
-        browser lacks institutional access**. `status` keeps its older meanings:
-
-        * `ok` — `mhtml_path` holds the article; call `page2md` with it;
-        * `no_html` — the page holds no article body; `reason` narrows it (`paywall`,
-          `abstract_only`, `pdf_only`, `doi_not_found`), and `pdf_url` may offer the PDF route;
-        * `unsupported_site` — the DOI belongs to a publisher this build does not visit
-          (the curated list is in `core/publishers.py`, ADR 0019), so nothing was opened;
-        * `blocked` — the site showed a human-verification wall. It is recognized from the
-          tab title right after the navigation, so **the wall is never captured or saved**
-          (ADR 0004): `mhtml_path` is null. Ask the user to solve it in that browser window,
-          then call `page_read(resume_job_id=<that answer's job_id>)`: a resume captures the
-          page the person already cleared and **never navigates**, so it costs 0 units and does
-          not refresh away what they just let through (ADR 0031). Calling `page_read` again
-          *without* `resume_job_id` is a new read: it navigates and is charged as one;
-        * `no_page` — the browser was not showing a usable page: `reason: "tab_not_a_page"` when
-          the tab holds something that is not a web page, or `reason: "capture_mismatch"` when
-          the captured page names a different DOI than the one requested (the tab moved between
-          the navigation and the capture). Nothing was kept.
-
-        Nothing is clicked or typed, and a page that only shows a preview is reported as
-        such rather than passed off as the article.
-
-        `refresh: true` ignores a cached capture and navigates again — use it when the caller has
-        independent evidence the cached verdict is wrong (the reader can see the article in that
-        window). It costs another navigation, so it is off by default.
-
-        `view: "full"` reads the landing page, then follows the page's own
-        `citation_fulltext_html_url` once more when the landing page holds no body — ACS lands on
-        an abstract-only tab and only injects the article in its full-text view. That is a second
-        navigation (one more quota unit) and it is opt-in; `view_applied` says whether the second
-        look produced the article, and `fulltext_url` names the address that was tried.
-        """
+        Then call `page2md` with `mhtml_path` (0 quota). Usage detail lives in the bundled
+        `paper-page` skill."""
 
         try:
             return service.read_page(

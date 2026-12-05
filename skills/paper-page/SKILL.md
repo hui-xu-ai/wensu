@@ -140,3 +140,51 @@ wensu page2md --in "<页面>.html" --out "%LOCALAPPDATA%\scholar-search\pages\<s
 - 转换需要 `pandoc`（公式质量最好，没装会自动回退）、`trafilatura`（正文抽取）；依赖清单见
   `tools/requirements-page2md.txt`。
 - 单页转换失败时按序降级：章节聚合 → trafilatura → markitdown → 提示用户手动存或直接给 PDF。
+
+## 参数细读（原工具描述）
+
+从 `page_read` 描述里搬过来的内容。
+
+```text
+Open a publisher article page and say whether it holds the full text.
+ Give `doi` (preferred — it also decides the publisher) or an article `url`. The
+browser opens that address directly, then saves the page as MHTML. Quota is charged per
+navigation: one `goto` is **1** unit and the capture is free, so a direct read costs 1 —
+a build that opens the publisher's home page first costs 2, and a challenge wall costs
+only the navigations that ran. `quota_charged` / `quota_reason` say what it was.
+ `assets: true` also asks the extension for the **figure bytes the browser already
+downloaded** (CDP `Network.getResponseBody`, ADR 0032): they are written to
+`<page_dir>/assets/` and `figures` reports `{saved, bytes, skipped}` — `skipped` names
+the images that could not be read, so a missing figure never reads as "no figure".
+Off by default: the extension needs the `debugger` permission for it.
+ Read `full_text` first: it is `true` only when the article body was actually read. When it
+is `false`, `full_text_reason` says why — `paywall`, `pdf_only`, `abstract_only`,
+`doi_not_found`, `unsupported_site` or `blocked` — and **none of those is proof that this
+browser lacks institutional access**. `status` keeps its older meanings:
+ * `ok` — `mhtml_path` holds the article; call `page2md` with it;
+* `no_html` — the page holds no article body; `reason` narrows it (`paywall`,
+  `abstract_only`, `pdf_only`, `doi_not_found`), and `pdf_url` may offer the PDF route;
+* `unsupported_site` — the DOI belongs to a publisher this build does not visit
+  (the curated list is in `core/publishers.py`, ADR 0019), so nothing was opened;
+* `blocked` — the site showed a human-verification wall. It is recognized from the
+  tab title right after the navigation, so **the wall is never captured or saved**
+  (ADR 0004): `mhtml_path` is null. Ask the user to solve it in that browser window,
+  then call `page_read(resume_job_id=<that answer's job_id>)`: a resume captures the
+  page the person already cleared and **never navigates**, so it costs 0 units and does
+  not refresh away what they just let through (ADR 0031). Calling `page_read` again
+  *without* `resume_job_id` is a new read: it navigates and is charged as one;
+* `no_page` — the browser was not showing a usable page: `reason: "tab_not_a_page"` when
+  the tab holds something that is not a web page, or `reason: "capture_mismatch"` when
+  the captured page names a different DOI than the one requested (the tab moved between
+  the navigation and the capture). Nothing was kept.
+ Nothing is clicked or typed, and a page that only shows a preview is reported as
+such rather than passed off as the article.
+ `refresh: true` ignores a cached capture and navigates again — use it when the caller has
+independent evidence the cached verdict is wrong (the reader can see the article in that
+window). It costs another navigation, so it is off by default.
+ `view: "full"` reads the landing page, then follows the page's own
+`citation_fulltext_html_url` once more when the landing page holds no body — ACS lands on
+an abstract-only tab and only injects the article in its full-text view. That is a second
+navigation (one more quota unit) and it is opt-in; `view_applied` says whether the second
+look produced the article, and `fulltext_url` names the address that was tried.
+```

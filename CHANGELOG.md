@@ -4,6 +4,30 @@ All notable changes to this project are documented here.
 Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 Versioning: [Semantic Versioning](https://semver.org/).
 
+## [0.18.4] - 2026-12-05
+
+### Changed — 工具描述瘦身：同样的能力，常驻前缀从 4,322 降到 3,152 tokens
+
+`search` 的描述是 5,589 字符（≈1,600 tokens），`page_read` 3,645 字符（≈1,040 tokens）——
+**每次请求都随前缀付费**，可它们讲的多半是"怎么用"，而不是"调用方看不出来的事实"。
+按渐进披露重排：描述只留无法从响应里发现的东西，其余搬进内置技能。
+
+| 工具 | 之前 | 现在 |
+|---|---:|---:|
+| search | 2,192 | **1,345** |
+| page_read | 989 | **438** |
+| 合计（10 个工具全开） | 4,322（旧常量，已漂移） | **3,152**（重新实测） |
+
+`page` / `exclude_ut` / `records_from` / `records_to` / `fields` 的长参数说明一并精简，
+搬进 `skills/scholar-search/SKILL.md` 的「参数细读」「分页与导出的原文说明」两节；
+`page_read` 的长文搬进 `skills/paper-page/SKILL.md`。`TOOL_COSTS` 常量改为本轮实测值，
+并加注释说明"改描述就要重测"。
+
+### Added — 设置页也能被发现了，技能与工具的区别也摆到明面
+
+- `wensu setup`（升级后第一条命令）结束时打印 `wensu ui → http://127.0.0.1:19872/`；
+- 「工具」页新增只读的**内置技能**表：技能是文件、按需加载、**不产生常驻开销**，
+  所以没有开关；工具则每次请求都付费——这正是那张 token 表的用处。
 ## [0.18.3] - 2026-12-05
 
 ### Fixed — 升级后没人知道有这个设置页
