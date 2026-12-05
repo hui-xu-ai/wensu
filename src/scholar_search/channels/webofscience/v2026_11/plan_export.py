@@ -128,13 +128,21 @@ def build_after_click(query: SearchQuery, *, today: dt.date | None = None) -> Pl
             {"selector": selectors.EXPORT_CONTENT_FULL},
             timeout_ms=CLICK_TIMEOUT_MS,
         ),
+        # 参考实现（WoS-BibTeX-Manager）在点区间单选后，先等 from/to 从 disabled 变成可用再填值，
+        # 填完还要等站点校验通过才点导出。我们以前直接填、直接点，按钮一直灰着，于是一直等到超时。
+        Action(
+            "wait_for",
+            {"selector": selectors.EXPORT_RANGE_FROM, "state": "visible"},
+            timeout_ms=WAIT_TIMEOUT_MS,
+        ),
+        settle(jitter(700, 1_100)),
         *_range_actions(query),
         Action(
             "wait_for",
             {"selector": selectors.EXPORT_CONFIRM, "state": "visible"},
             timeout_ms=WAIT_TIMEOUT_MS,
         ),
-        settle(jitter(60, 120)),
+        settle(jitter(800, 1_300)),
         # `expect_download` is what turns the reply into a file path; without it the
         # extension reports only that the click happened. `timeout_ms` travels in the
         # params as well as on the action because the download wait is budgeted from the
@@ -143,6 +151,7 @@ def build_after_click(query: SearchQuery, *, today: dt.date | None = None) -> Pl
             "click",
             {
                 "selector": selectors.EXPORT_CONFIRM,
+                "wait_until": "enabled",
                 "expect_download": True,
                 "timeout_ms": EXPORT_TIMEOUT_MS,
             },
