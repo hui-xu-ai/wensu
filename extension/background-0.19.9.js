@@ -51,10 +51,10 @@ const DEFAULT_DOMAINS = [  "kns.cnki.net",
 function downloadBudget(params) {
   const declared = Number(params && params.timeout_ms);
   const base = Number.isFinite(declared) && declared > 0 ? declared : 8_000;
-  // 120 s, not 55: a large export file is rendered server-side and can take a minute or more;
+  // 55 s, not 14: a 1000-record export file does not arrive inside the old ceiling, so the
   // wait gave up and the caller was told "no file" for a download that was still coming
   // (ADR 0024). Small exports still finish in a second or two — this is a ceiling, not a wait.
-  return Math.min(Math.max(base - 3_000, 3_000), 120_000);
+  return Math.min(Math.max(base - 3_000, 3_000), 55_000);
 }
 
 function isBibtexDownload(item) {
@@ -710,13 +710,13 @@ function connect() {
       const error = chrome.runtime.lastError;
       const text = String((error && error.message) || "");
       if (/not found|not registered|forbidden|access/i.test(text)) {
-        reconnectDelayMs = Math.min(reconnectDelayMs * 2, 2_000);
+        reconnectDelayMs = Math.min(reconnectDelayMs * 2, 60_000);
       }
       setTimeout(connect, reconnectDelayMs);
     });
   } catch (error) {
     port = null;
-    reconnectDelayMs = Math.min(reconnectDelayMs * 2, 2_000);
+    reconnectDelayMs = Math.min(reconnectDelayMs * 2, 60_000);
     setTimeout(connect, reconnectDelayMs);
   }
 }

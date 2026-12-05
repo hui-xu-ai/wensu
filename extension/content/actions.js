@@ -10,10 +10,6 @@
 
 const MAX_HTML_BYTES = 1_000_000;
 
-// 单个动作的上限，与内核 core/config.py 的两个常量保持一致（ADR 0040）。
-const MAX_ACTION_MS = 15_000;
-const MAX_DOWNLOAD_MS = 120_000;
-
 // Challenge elements, named exactly. A generic `[class*='captcha' i]` matches the reCAPTCHA
 // badge that sits on ordinary pages (`grecaptcha-badge`), which reported `captcha_visible` for
 // articles that were readable and blocked the read (measured 2026-11-26, T0 1d). The CNKI slider
@@ -325,10 +321,7 @@ async function run(action, params) {
       }
       await humanClick(element);
       if (params.wait_until === "enabled") {
-              // 这里曾经把所有动作一律压到 15 s：等下载的动作（expect_download）在页面侧先到点，
-      // 背景页拿不到结果，内核报 timed out，而文件其实已经落地（ADR 0040）。
-      const ceiling = params.expect_download ? MAX_DOWNLOAD_MS : MAX_ACTION_MS;
-      const budget = Math.min(params.timeout_ms || 10_000, ceiling);
+        const budget = Math.min(params.timeout_ms || 10_000, 15_000);
         const settled = await waitUntilEnabled(element, params.selector, budget);
         result = { ok: true, data: { settled } };
         break;

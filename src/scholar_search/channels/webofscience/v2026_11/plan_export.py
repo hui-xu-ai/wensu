@@ -35,10 +35,7 @@ from .plan_search import (
 # 500. Clarivate carries 1000 records per export and that file needs longer, so the click that
 # waits for it gets the download ceiling instead (ADR 0024). The wait ends when the file lands;
 # this is a ceiling, not a pause.
-# 这是「等下载」的上限，不是点击本身的超时（点击很快就返回）。站点在服务端生成导出文件，
-# 500 条以上经常要一分多钟才落地；按 55 s 判失败会把还在下载的文件当成"没有文件"
-# （2026-12-05 实测：500 条两次 ACTION_EXPORT_MISSING，100 条秒成）。官方上限约 2 分钟。
-EXPORT_TIMEOUT_MS = 120_000
+EXPORT_TIMEOUT_MS = 55_000
 
 
 def _range_actions(query: SearchQuery) -> tuple[Action, ...]:
@@ -128,21 +125,13 @@ def build_after_click(query: SearchQuery, *, today: dt.date | None = None) -> Pl
             {"selector": selectors.EXPORT_CONTENT_FULL},
             timeout_ms=CLICK_TIMEOUT_MS,
         ),
-        # 参考实现（WoS-BibTeX-Manager）在点区间单选后，先等 from/to 从 disabled 变成可用再填值，
-        # 填完还要等站点校验通过才点导出。我们以前直接填、直接点，按钮一直灰着，于是一直等到超时。
-        Action(
-            "wait_for",
-            {"selector": selectors.EXPORT_RANGE_FROM, "state": "visible"},
-            timeout_ms=WAIT_TIMEOUT_MS,
-        ),
-        settle(jitter(700, 1_100)),
         *_range_actions(query),
         Action(
             "wait_for",
             {"selector": selectors.EXPORT_CONFIRM, "state": "visible"},
             timeout_ms=WAIT_TIMEOUT_MS,
         ),
-        settle(jitter(800, 1_300)),
+        settle(jitter(60, 120)),
         # `expect_download` is what turns the reply into a file path; without it the
         # extension reports only that the click happened. `timeout_ms` travels in the
         # params as well as on the action because the download wait is budgeted from the
@@ -151,12 +140,9 @@ def build_after_click(query: SearchQuery, *, today: dt.date | None = None) -> Pl
             "click",
             {
                 "selector": selectors.EXPORT_CONFIRM,
-                "wait_until": "enabled",
                 "expect_download": True,
                 "timeout_ms": EXPORT_TIMEOUT_MS,
             },
-            # 等下载：策略层对带 expect_download 的点击放宽到 max_download_ms（120 s），
-            # 其余动作仍是 15 s，所以这里可以直接用导出预算。
             timeout_ms=EXPORT_TIMEOUT_MS,
         ),
     ]
