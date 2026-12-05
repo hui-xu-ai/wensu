@@ -30,14 +30,31 @@ ENV_SETTINGS = "SCHOLAR_SEARCH_SETTINGS"
 
 # Must match the decorators in `server.py`; `tests/unit/test_settings.py` compares this
 # against `schemas/tools.json` so the two cannot drift.
+# 0.19.4 removed `search` / `detail` / `detail_many`; a settings file written by an older
+# build still names them, and silently dropping those names would switch every tool off.
+TOOL_RENAMES: dict[str, tuple[str, ...]] = {
+    "search": ("wos_fetch", "cnki_fetch"),
+    "detail": ("cnki_detail",),
+    "detail_many": ("cnki_detail",),
+}
+
+
+def _migrated(names: list[str]) -> list[str]:
+    """Old tool names → the tools that replaced them, preserving order and removing repeats."""
+
+    out: list[str] = []
+    for name in names:
+        for mapped in TOOL_RENAMES.get(name, (name,)):
+            if mapped not in out:
+                out.append(mapped)
+    return out
+
+
 MCP_TOOL_NAMES: tuple[str, ...] = (
     "wos_fetch",
     "cnki_fetch",
     "cnki_detail",
     "records_select",
-    "search",
-    "detail",
-    "detail_many",
     "export",
     "page_read",
     "warm_up",

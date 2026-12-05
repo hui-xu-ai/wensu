@@ -32,15 +32,15 @@ def _two_tools(*, record: list[str] | None = None) -> StrictFastMCP:
     app = StrictFastMCP("test")
 
     @app.tool()
-    def search() -> str:
+    def wos_fetch() -> str:
         if record is not None:
-            record.append("search")
+            record.append("wos_fetch")
         return "s"
 
     @app.tool()
-    def detail() -> str:
+    def cnki_detail() -> str:
         if record is not None:
-            record.append("detail")
+            record.append("cnki_detail")
         return "d"
 
     return app
@@ -51,12 +51,12 @@ def _names(app: StrictFastMCP) -> list[str]:
 
 
 def test_everything_is_registered_without_a_settings_file() -> None:
-    assert sorted(_names(_two_tools())) == ["detail", "search"]
+    assert sorted(_names(_two_tools())) == ["cnki_detail", "wos_fetch"]
 
 
 def test_the_whitelist_hides_the_other_tools() -> None:
-    settings.save({"mcpTools": ["search"]})
-    assert _names(_two_tools()) == ["search"]
+    settings.save({"mcpTools": ["wos_fetch"]})
+    assert _names(_two_tools()) == ["wos_fetch"]
 
 
 def test_an_empty_whitelist_registers_nothing() -> None:
@@ -65,9 +65,9 @@ def test_an_empty_whitelist_registers_nothing() -> None:
 
 
 def test_a_disabled_tool_never_runs() -> None:
-    settings.save({"mcpTools": ["search"]})
+    settings.save({"mcpTools": ["wos_fetch"]})
     ran: list[str] = []
     app = _two_tools(record=ran)
     with contextlib.suppress(Exception):
-        asyncio.run(app.call_tool("detail", {}))
+        asyncio.run(app.call_tool("cnki_detail", {}))
     assert ran == []

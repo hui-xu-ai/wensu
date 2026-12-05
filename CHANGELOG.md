@@ -4,6 +4,24 @@ All notable changes to this project are documented here.
 Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 Versioning: [Semantic Versioning](https://semver.org/).
 
+## [0.19.4] - 2026-12-05
+
+### Removed — 旧入口下线，工具面按渠道收敛（ADR 0037 第二批）
+
+- `search` / `detail` / `detail_many` 不再注册（函数保留，`cnki_detail` 内部复用）；
+- 工具面降为 11 个：`wos_fetch`、`cnki_fetch`、`cnki_detail`、`records_select`、`page_read`、
+  `page2md`、`export`、`status`、`snapshot`、`warm_up`、`navigation_status`；
+- 旧设置文件里的工具名自动迁移：`search → wos_fetch + cnki_fetch`、`detail`/`detail_many →
+  cnki_detail`，不会因为改名把所有工具关掉；
+- 技能同步：`scholar-search` 改为抓取+本地筛选口径，`scholar-detail` / `scholar-batch-read`
+  指向 `cnki_detail(urls=[...])`；
+- `schemas/tools.json` 重新生成。
+
+### 验收（0.19.3 实测数据，行为未变）
+
+- `cnki_fetch`：fetched 200、total 1038、额度 8；`records_select` 0 配额；
+- `wos_fetch`（导出）：fetched 500、`abstracts_present 495/500`、额度 11；
+  `records_select(min_impact_factor=8)`：matched 90、`skipped_missing_field` 69。
 ## [0.19.3] - 2026-12-05
 
 ### Fixed — 知网单次范围上限没跟上四页

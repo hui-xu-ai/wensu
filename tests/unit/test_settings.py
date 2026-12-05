@@ -37,10 +37,10 @@ def test_unknown_keys_survive_a_save() -> None:
 
 
 def test_a_save_writes_the_validated_value_not_the_input() -> None:
-    settings.save({"settleMs": 99999, "mcpTools": ["search"]})
+    settings.save({"settleMs": 99999, "mcpTools": ["wos_fetch"]})
     payload = json.loads(settings.settings_path().read_text(encoding="utf-8"))
     assert payload["settleMs"] == settings.MAX_SETTLE_MS
-    assert payload["mcpTools"] == ["search"]
+    assert payload["mcpTools"] == ["wos_fetch"]
     assert payload["keepHistory"] is settings.DEFAULT.keep_history
 
 
@@ -59,8 +59,8 @@ def test_settle_ms_is_clamped_to_its_range() -> None:
 
 
 def test_unknown_tool_names_are_dropped_with_a_warning() -> None:
-    parsed, warnings = settings.parse({"mcpTools": ["search", "teleport"]})
-    assert parsed.mcp_tools == ("search",)
+    parsed, warnings = settings.parse({"mcpTools": ["wos_fetch", "teleport"]})
+    assert parsed.mcp_tools == ("wos_fetch",)
     assert any("teleport" in warning for warning in warnings)
 
 
@@ -73,8 +73,8 @@ def test_an_empty_whitelist_is_honoured() -> None:
 
 
 def test_enabled_tool_names_reads_a_saved_file() -> None:
-    settings.save({"mcpTools": ["search", "page_read"]})
-    assert settings.enabled_tool_names() == frozenset({"search", "page_read"})
+    settings.save({"mcpTools": ["wos_fetch", "page_read"]})
+    assert settings.enabled_tool_names() == frozenset({"wos_fetch", "page_read"})
 
 
 def test_a_broken_file_does_not_raise() -> None:

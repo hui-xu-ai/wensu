@@ -1,6 +1,6 @@
 ---
 name: scholar-search
-description: 通过 wensu MCP 检索文献题录。双渠道：cnki（中文文献，中文检索式）与 webofscience（英文文献，WoS 检索式，自带期刊影响因子）。只返回题录，不下载全文。
+description: 通过 wensu MCP 抓取文献题录（抓取与本地筛选分离）。双渠道：cnki（中文文献，中文检索式）与 webofscience（英文文献，WoS 检索式，自带期刊影响因子）。只返回题录，不下载全文。
 ---
 
 # 文献检索

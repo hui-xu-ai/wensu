@@ -516,7 +516,6 @@ def build_server(service: ScholarService) -> FastMCP:
     mcp = StrictFastMCP("wensu")
     mcp._mcp_server.version = __version__
 
-    @mcp.tool()
     def search(
         query: str,
         channel: str = "cnki",
@@ -667,7 +666,6 @@ def build_server(service: ScholarService) -> FastMCP:
             )
         return payload
 
-    @mcp.tool()
     def detail(
         url: str,
         channel: str | None = None,
@@ -750,7 +748,6 @@ def build_server(service: ScholarService) -> FastMCP:
             quota_remaining=after,
         )
 
-    @mcp.tool()
     def detail_many(
         urls: list[str],
         channel: str | None = None,

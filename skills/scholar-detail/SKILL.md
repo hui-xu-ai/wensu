@@ -16,7 +16,7 @@ description: 通过 scholar-search MCP 服务读取单篇文献详情（摘要�
 | 渠道 | 怎么给 | 费用 |
 |---|---|---|
 | 知网 | `url` 或 `j.cnki.` / `d.cnki.` 前缀的 DOI | **列表不播种详情**，第一次取扣 1；再取同一篇扣 0 |
-| WoS | `url` 或其它 DOI | **列表已播种完整题录**，`detail` 命中缓存扣 0；`include_abstract=true` 也从缓存返回摘要，同样扣 0 |
+| WoS | `url` 或其它 DOI | **列表已播种完整题录**，`cnki_detail` 命中缓存扣 0；`include_abstract=true` 也从缓存返回摘要，同样扣 0 |
 
 **渠道由 URL 的域名或 DOI 前缀推断，不用手动指定。** 只有推断不出来时才传 `channel`。
 
@@ -25,14 +25,14 @@ description: 通过 scholar-search MCP 服务读取单篇文献详情（摘要�
 1. 接受知网、WoS 两个渠道的 `https` 链接，以及裸 DOI；内核会校验域名。
 2. 返回 `blocked` 立即停止，禁止重试。
 3. 一次调用只取一篇；每篇之间必须由用户明确发起，不要为了凑数量连续循环调用。
-   要批量取，用 `detail_many`。
+   要批量取，用 `cnki_detail(urls=[...])`。
 4. 不下载、不请求 PDF/CAJ。
 5. `include_abstract` 默认 `false`。摘要约 1200 字（中文）/ 1000 字符（WoS），
    只对确定要交付的记录打开。
 
 ## 调用
 
-工具：`detail`
+工具：`cnki_detail`
 
 ```json
 {"url": "https://kns.cnki.net/kcms2/article/abstract?v=..."}

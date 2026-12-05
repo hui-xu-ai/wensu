@@ -64,9 +64,10 @@ def test_the_tool_surface_is_the_documented_one(schemas: dict[str, dict[str, Any
     """
 
     assert set(schemas) == {
-        "search",
-        "detail",
-        "detail_many",
+        "wos_fetch",
+        "cnki_fetch",
+        "cnki_detail",
+        "records_select",
         "page_read",
         "page2md",
         "export",
@@ -74,10 +75,6 @@ def test_the_tool_surface_is_the_documented_one(schemas: dict[str, dict[str, Any
         "snapshot",
         "warm_up",
         "navigation_status",
-        "wos_fetch",
-        "cnki_fetch",
-        "cnki_detail",
-        "records_select",
     }
 
 
@@ -88,16 +85,18 @@ def test_page_and_limit_carry_their_bounds(schemas: dict[str, dict[str, Any]]) -
     bound a caller still needs is how many records come back.
     """
 
-    props = schemas["search"]["properties"]
-    assert "page" not in props and "records_to" not in props
-    assert props["limit"]["minimum"] == 1
-    assert props["limit"]["maximum"] == MAX_LIMIT
+    fetch = schemas["wos_fetch"]["properties"]
+    # Fetching takes no presentation parameters: ordering and truncation are local work.
+    assert "page" not in fetch and "records_to" not in fetch and "limit" not in fetch
+    select = schemas["records_select"]["properties"]
+    assert select["limit"]["minimum"] == 1
+    assert select["limit"]["maximum"] == MAX_LIMIT
 
 
 def test_enumerated_parameters_list_their_values(schemas: dict[str, dict[str, Any]]) -> None:
     """A closed vocabulary belongs in the schema, not in the docstring."""
 
-    props = schemas["search"]["properties"]
+    props = schemas["records_select"]["properties"]
     for key in ("sort",):
         schema = props[key]
         # Optional ones are anyOf[enum, null].
@@ -119,7 +118,7 @@ def test_detail_reports_the_projectable_fields(schemas: dict[str, dict[str, Any]
     that is the promise a caller relies on when it projects.
     """
 
-    for tool in ("search", "detail", "detail_many"):
+    for tool in ("cnki_detail", "records_select"):
         props = schemas[tool]["properties"]
         assert "fields" in props, f"{tool} should advertise `fields`"
         description = props["fields"].get("description", "")
