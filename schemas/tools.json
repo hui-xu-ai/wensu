@@ -310,7 +310,7 @@
     },
     {
       "name": "records_select",
-      "description": "Filter and sort a fetched batch. Local work only: no site request, no quota.\n\nRecords missing the field a filter needs are excluded and counted in\n`skipped_missing_field` — unknown never counts as a match. `sorted_within.records`\nsays how many records the ordering covered, so a locally ordered top-10 is not read as\na site-wide ranking.",
+      "description": "Filter and sort a fetched batch. Local work only: no site request, no quota.\n\nRecords missing the field a filter needs are excluded and counted in\n`skipped_missing_field` — unknown never counts as a match. A filter the batch's\nchannel never serves (`min_impact_factor` on a CNKI batch, whose records carry no\nimpact factor) is reported in `filter_not_applicable` and excludes nothing.\n`sorted_within.records` says how many records the ordering covered, so a locally\nordered top-10 is not read as a site-wide ranking.",
       "inputSchema": {
         "properties": {
           "batch": {

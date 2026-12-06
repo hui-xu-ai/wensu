@@ -1038,7 +1038,7 @@ def build_server(service: ScholarService) -> FastMCP:
         records = [record.to_dict() for record in page.records]
         abstracts = sum(1 for record in records if (record.get("abstract") or "").strip())
         mode = str(limits["mode"]) if channel == "webofscience" else "capture"
-        # 	otal is the site's own hit count *before* our year filter; etched is what we
+        # total is the site's own hit count *before* our year filter; fetched is what we
         # kept. Without this the two numbers read as "we dropped records silently".
         filtered_out = page.dropped_year
         meta = {
@@ -1048,7 +1048,7 @@ def build_server(service: ScholarService) -> FastMCP:
             "total": page.total,
             "total_source": "site" if page.total is not None else "unknown",
             "filtered_out": filtered_out,
-            # 站点 	otal 未按年份过滤；dropped_year 是本地筛掉的条数（契约里本来就有）。
+            # 站点 total 未按年份过滤；dropped_year 是本地筛掉的条数（契约里本来就有）。
             "impact_source": "jcr" if mode == "export" and channel == "webofscience" else "site",
             "abstracts_present": f"{abstracts}/{len(records)}",
             "query": query,
@@ -1136,9 +1136,11 @@ def build_server(service: ScholarService) -> FastMCP:
         """Filter and sort a fetched batch. Local work only: no site request, no quota.
 
         Records missing the field a filter needs are excluded and counted in
-        `skipped_missing_field` — unknown never counts as a match. `sorted_within.records`
-        says how many records the ordering covered, so a locally ordered top-10 is not read as
-        a site-wide ranking.
+        `skipped_missing_field` — unknown never counts as a match. A filter the batch's
+        channel never serves (`min_impact_factor` on a CNKI batch, whose records carry no
+        impact factor) is reported in `filter_not_applicable` and excludes nothing.
+        `sorted_within.records` says how many records the ordering covered, so a locally
+        ordered top-10 is not read as a site-wide ranking.
         """
 
         try:
@@ -1157,6 +1159,7 @@ def build_server(service: ScholarService) -> FastMCP:
             limit=limit,
             fields=list(fields) if fields else None,
             include_abstract=include_abstract,
+            channel=meta.get("channel"),
         )
         result["status"] = "ok"
         result["batch"] = batch_id

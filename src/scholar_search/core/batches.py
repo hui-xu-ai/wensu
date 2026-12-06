@@ -85,11 +85,22 @@ def select(
     limit: int = 20,
     fields: list[str] | None = None,
     include_abstract: bool = False,
+    channel: str | None = None,
 ) -> dict[str, Any]:
-    """在批次内筛选、排序、截断；缺字段的记录被排除并计数，不静默丢弃。"""
+    """在批次内筛选、排序、截断；缺字段的记录被排除并计数，不静默丢弃。
+
+    适用性是渠道属性而非数据属性：cnki 记录永远没有影响因子字段，对它用
+    min_impact_factor 属"不适用"——报 `filter_not_applicable` 且不排除任何记录；
+    webofscience 批里全 null 的影响因子仍是"缺数据"，skipped 排除语义不变
+    （2026-12-06 验收 R6）。
+    """
 
     skipped: dict[str, int] = {}
     not_applicable: list[str] = []
+    impact_filter = min_impact_factor
+    if impact_filter is not None and channel == "cnki":
+        not_applicable.append("min_impact_factor")
+        impact_filter = None
 
     def keep(record: dict[str, Any]) -> bool:
         if year_from is not None or year_to is not None:
@@ -101,12 +112,12 @@ def select(
                 return False
             if year_to is not None and int(year) > year_to:
                 return False
-        if min_impact_factor is not None:
+        if impact_filter is not None:
             value = record.get("impact_factor")
             if value is None:
                 skipped["impact_factor"] = skipped.get("impact_factor", 0) + 1
                 return False
-            if float(value) < min_impact_factor:
+            if float(value) < impact_filter:
                 return False
         if min_citations is not None:
             value = record.get("citations")
