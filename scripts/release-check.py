@@ -56,6 +56,45 @@ def check_versions() -> tuple[bool, str]:
     return ok, last
 
 
+def check_tag_drift() -> tuple[bool, str]:
+    """A version number that names an existing tag must be AT that tag.
+
+    2026-12-06: HEAD sat four docs commits past `v0.19.15` while pyproject still said
+    0.19.15, and the acceptance's cross-state schema check read that as a drift bug.
+    Content committed past a released version without a bump makes "same version" name
+    two different trees; this gate makes the discipline mechanical instead of remembered.
+    """
+
+    version = re.search(
+        r'^version = "([^"]+)"',
+        (ROOT / "pyproject.toml").read_text(encoding="utf-8"),
+        re.M,
+    )
+    if version is None:
+        return False, "cannot read version from pyproject.toml"
+    tag = f"v{version.group(1)}"
+    listed = subprocess.run(
+        ["git", "tag", "--list", tag],
+        cwd=ROOT,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    if listed.returncode != 0:
+        return True, "not a git checkout — skipped"
+    if not listed.stdout.strip():
+        return True, f"{tag} not tagged yet (dev state)"
+    same = subprocess.run(
+        ["git", "rev-parse", tag], cwd=ROOT, capture_output=True, text=True, check=False
+    )
+    head = subprocess.run(
+        ["git", "rev-parse", "HEAD"], cwd=ROOT, capture_output=True, text=True, check=False
+    )
+    if same.returncode == 0 and head.returncode == 0 and same.stdout.strip() == head.stdout.strip():
+        return True, f"HEAD is {tag}"
+    return False, f"HEAD is past {tag} while pyproject still says {version.group(1)} — bump first"
+
+
 def check_tool_schema() -> tuple[bool, str]:
     """`schemas/tools.json` is generated; a stale copy is a published lie."""
 
@@ -192,6 +231,11 @@ def check_artifacts() -> tuple[bool, str]:
 
 CHECKS = [
     ("versions", "four artefacts share one number", check_versions),
+    (
+        "tag-drift",
+        "a released version number names its own tag",
+        check_tag_drift,
+    ),
     ("tool-schema", "schemas/tools.json matches the server", check_tool_schema),
     ("changelog", "the version being released is documented", check_changelog),
     ("tests", "offline suite", check_tests),
