@@ -1093,8 +1093,12 @@ def build_server(service: ScholarService) -> FastMCP:
         """Fetch a Web of Science batch into the local library. Fetch only.
 
         `query` is a WoS expression (`TS=(...) AND PY=(2024-2026)`); `year_from`/`year_to` are
-        shorthand appended as `PY=(...)`. `order` asks the site to sort before reading, which
-        only the paged path can do — the answer reports `order_applied` / `order_source`.
+        shorthand appended as `PY=(...)`. `order` asks the site to sort before reading: both paths
+        honour it (export clicks the sort then exports; capture sorts the live list), and the answer
+        reports `order_applied` with `order_source` = `site-export` | `site-capture`.
+
+        `total` is null in export mode — the exported file carries no result count. Use the capture
+        path, or narrow the query and filter locally, when the hit count matters.
 
         How much is read, and whether the export file or the paged list is used, come from the
         settings (ADR 0037). The whole batch is stored under `state/batches/` so
