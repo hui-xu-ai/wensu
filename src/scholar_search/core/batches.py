@@ -52,6 +52,56 @@ def latest(home: Path | None = None) -> Path | None:
     return candidates[-1] if candidates else None
 
 
+# How many batches the inventory reports. `wensu ui` is a settings page, not an archive
+# browser; the newest ones are the ones `records_select(batch="latest")` can even reach
+# meaningfully, and parsing every file would put 20+ MB of records through the page load.
+INVENTORY_LIMIT = 50
+
+
+def inventory(home: Path | None = None) -> list[dict[str, Any]]:
+    """Every stored batch as a one-line summary, newest first (acceptance gap G3b).
+
+    The local library listed `pages/<slug>/` only, so a batch that a caller had paid quota
+    for was invisible in the UI even though `records_select` reads it (2026-12-06). A batch
+    whose file cannot be parsed is still listed, with its error — "it vanished" is worse
+    than "it is broken".
+    """
+
+    directory = _dir(home)
+    if not directory.is_dir():
+        return []
+    found: list[dict[str, Any]] = []
+    for path in sorted(directory.glob("b_*.json"), reverse=True)[:INVENTORY_LIMIT]:
+        entry: dict[str, Any] = {"batch": path.stem, "path": str(path)}
+        try:
+            payload = json.loads(path.read_text(encoding="utf-8"))
+        except (OSError, ValueError) as error:
+            entry["error"] = f"{error.__class__.__name__}: {error}"
+            found.append(entry)
+            continue
+        if not isinstance(payload, dict):
+            entry["error"] = "payload is not an object"
+            found.append(entry)
+            continue
+        meta = payload.get("meta")
+        meta = meta if isinstance(meta, dict) else {}
+        records = payload.get("records")
+        entry.update(
+            {
+                "batch": str(payload.get("batch") or path.stem),
+                "created_at": payload.get("created_at"),
+                "channel": meta.get("channel"),
+                "mode": meta.get("mode"),
+                "query": meta.get("query"),
+                "records": len(records) if isinstance(records, list) else None,
+                "total": meta.get("total"),
+                "bytes": path.stat().st_size,
+            }
+        )
+        found.append(entry)
+    return found
+
+
 def load(batch: str | None = None, home: Path | None = None) -> tuple[str, dict[str, Any]]:
     """按 id 或 `latest` 读出批次；找不到时抛出带路径的错误，而不是返回空列表。"""
 

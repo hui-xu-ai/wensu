@@ -34,7 +34,7 @@ from typing import Any
 from urllib.parse import parse_qs, quote
 
 from .. import __version__, library, settings
-from ..core import doctor
+from ..core import batches, doctor
 from ..core.config import HARD, app_home, browser_state_paths
 from . import markdown as markdown_mod
 from . import render, snapshot
@@ -300,6 +300,21 @@ def library_records(home: Path | None = None) -> list[dict[str, Any]]:
     return library.records(home)
 
 
+def batch_records(home: Path | None = None) -> list[dict[str, Any]]:
+    """Fetched batches under `state/batches/`, newest first (acceptance gap G3b).
+
+    A batch is what `records_select` reads; listing only `pages/` hid every one of them
+    from the page (2026-12-06). Kept next to `library_records` so both list-shaped views
+    fail the same way when the home cannot be read.
+    """
+
+    return batches.inventory(home)
+
+
+def batches_root(home: Path | None = None) -> Path:
+    return (home or app_home()) / batches.BATCH_DIR
+
+
 def status_payload(home: Path | None = None) -> dict[str, Any]:
     base = home or app_home()
     bundle = doctor.find_bundle()
@@ -556,6 +571,8 @@ def _handler_class(home: Path | None, port_holder: dict[str, int]) -> type[BaseH
                         size=size or 50,
                         opened=opened,
                         failed=failed,
+                        batches=batch_records(base),
+                        batches_root=str(batches_root(base)),
                     )
                 )
                 return
@@ -647,12 +664,16 @@ def _handler_class(home: Path | None, port_holder: dict[str, int]) -> type[BaseH
                         HTTPStatus.INTERNAL_SERVER_ERROR, f"could not read library: {error}"
                     )
                     return
+                # `batches` answers "where did my quota go": every fetch lands here and
+                # `records_select` reads it, so the page must show it (G3b, 2026-12-06).
                 self._json(
                     HTTPStatus.OK,
                     {
                         "records": records,
                         "total": len(records),
                         "root": str(library.pages_root(base)),
+                        "batches": batch_records(base),
+                        "batches_root": str(batches_root(base)),
                     },
                 )
                 return

@@ -76,6 +76,56 @@ def test_the_page_opens_without_any_token(server: ui.UiServer) -> None:
     assert "文溯".encode() in body
 
 
+def test_the_library_lists_fetched_batches(server: ui.UiServer, home: Path) -> None:
+    """G3b: a batch is what `records_select` reads, so the page must show it.
+
+    Before this, only `pages/<slug>/` was listed: quota spent on a fetch left nothing
+    visible in the GUI even though the batch sat under `state/batches/` (2026-12-06).
+    """
+
+    directory = home / "state" / "batches"
+    directory.mkdir(parents=True)
+    (directory / "b_20261206010101_abcdef.json").write_text(
+        json.dumps(
+            {
+                "schemaVersion": 1,
+                "batch": "b_20261206010101_abcdef",
+                "created_at": "2026-12-06T01:01:01+00:00",
+                "meta": {"channel": "cnki", "mode": "capture", "query": "离子凝胶", "total": 1195},
+                "records": [{"title": "a"}, {"title": "b"}],
+            }
+        ),
+        encoding="utf-8",
+    )
+
+    status, body = _request(server, "/api/library")
+    payload = json.loads(body)
+    assert status == 200
+    assert [entry["batch"] for entry in payload["batches"]] == ["b_20261206010101_abcdef"]
+    assert payload["batches"][0]["records"] == 2
+    assert payload["batches"][0]["total"] == 1195
+    assert payload["batches_root"].endswith("batches")
+
+    status, page = _request(server, "/?tab=library")
+    html = page.decode()
+    assert status == 200
+    assert "抓取批次" in html
+    assert "b_20261206010101_abcdef" in html
+    assert "离子凝胶" in html
+
+
+def test_a_broken_batch_file_is_listed_with_its_error(server: ui.UiServer, home: Path) -> None:
+    """A batch that cannot be parsed is still a row: "vanished" would read worse."""
+
+    directory = home / "state" / "batches"
+    directory.mkdir(parents=True)
+    (directory / "b_20261206010101_broken.json").write_text("{not json", encoding="utf-8")
+
+    entries = json.loads(_request(server, "/api/library")[1])["batches"]
+    assert entries[0]["batch"] == "b_20261206010101_broken"
+    assert "error" in entries[0]
+
+
 def test_a_cross_origin_request_is_refused(server: ui.UiServer) -> None:
     status, _ = _request(server, "/api/status", headers={"origin": "https://evil.example"})
     assert status == 403

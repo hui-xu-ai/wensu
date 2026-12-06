@@ -207,6 +207,60 @@ def _pager(page: int, pages: int, total: int, base_query: str, size: int) -> str
     return '<div class="toolbar">' + " ".join(pieces) + "</div>"
 
 
+def render_batches(batches: Sequence[Mapping[str, Any]], source: str = "") -> str:
+    """The fetched batches, newest first (acceptance gap G3b).
+
+    A batch is the thing `records_select` filters; before this section the page showed only
+    `pages/<slug>/`, so quota spent on a fetch left nothing visible to revisit (2026-12-06).
+    """
+
+    if not batches:
+        return ""
+    rows = []
+    for entry in batches:
+        name = escape(str(entry.get("batch") or ""))
+        channel = escape(str(entry.get("channel") or ""))
+        mode = escape(str(entry.get("mode") or ""))
+        query = escape(str(entry.get("query") or ""))
+        count = entry.get("records")
+        total = entry.get("total")
+        size = int(entry.get("bytes") or 0)
+        error = str(entry.get("error") or "")
+        created = str(entry.get("created_at") or "")[:16].replace("T", " ")
+        if error:
+            # Still a row: "it vanished" would read worse than "it is broken".
+            rows.append(
+                f'<tr><td><code>{name}</code></td><td colspan="6" class="sub bad">'
+                f"读不出来：{escape(error[:120])}</td>"
+                f'<td class="num">{human_bytes(size)}</td><td></td></tr>'
+            )
+            continue
+        rows.append(
+            f"<tr><td><code>{name}</code></td><td>{channel}</td><td>{mode}</td>"
+            f"<td>{query}</td>"
+            f'<td class="num">{"" if count is None else count}</td>'
+            f'<td class="num">{"" if total is None else total}</td>'
+            f'<td class="num">{human_bytes(size)}</td>'
+            f"<td>{escape(created)}</td></tr>"
+        )
+    open_dir = (
+        '<form class="inline" method="post" action="/do/open-folder">'
+        f'<input type="hidden" name="path" value="{escape(source)}">'
+        "<button>打开批次文件夹</button></form>"
+        if source
+        else ""
+    )
+    return (
+        "<h3>抓取批次</h3>"
+        f'<p class="hint">共 {len(batches)} 批（最新在前，最多显示 50 批）。'
+        "用 <code>records_select(batch=&lt;id&gt;)</code> 在本地筛选，不消耗额度。</p>"
+        f'<div class="toolbar">{open_dir}</div>'
+        "<table><thead><tr><th>批次</th><th>渠道</th><th>模式</th><th>检索式</th>"
+        '<th class="num">条数</th><th class="num">站点命中</th><th class="num">占用</th>'
+        f"<th>时间</th></tr></thead><tbody>{''.join(rows)}</tbody></table>"
+    )
+
+
 def render_library(
     records: Sequence[Mapping[str, Any]],
     root: str,
@@ -216,6 +270,8 @@ def render_library(
     size: int = 50,
     opened: str = "",
     failed: str = "",
+    batches: Sequence[Mapping[str, Any]] = (),
+    batches_root: str = "",
 ) -> str:
     total = len(records)
     pages = max(1, (total + size - 1) // size)
@@ -285,16 +341,17 @@ def render_library(
             page, pages, total, "tab=library" + (f"&amp;q={quote(query)}" if query else ""), size
         ),
     ]
+    tail = render_batches(batches, batches_root)
     if not rows:
         head.append('<p class="hint">没有匹配的条目。</p>')
-        return _shell("本地库", root, tab, "".join(head))
+        return _shell("本地库", root, tab, "".join(head) + tail)
     table = (
         '<table><thead><tr><th>DOI / 文件夹</th><th>标题</th><th class="num">年份</th><th>渠道</th>'
         '<th class="num">占用</th><th class="num">图</th><th>抓取时间</th><th>操作</th></tr></thead><tbody>'
         + "".join(rows)
         + "</tbody></table>"
     )
-    return _shell("本地库", f"共 {total} 篇", tab, "".join(head) + table)
+    return _shell("本地库", f"共 {total} 篇", tab, "".join(head) + table + tail)
 
 
 def render_tools(
