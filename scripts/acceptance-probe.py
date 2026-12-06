@@ -8,8 +8,8 @@ import sys
 
 sys.path.insert(0, r"D:\Python\DeepSeek\DateWork\scholar-search\src")
 
-from scholar_search.bootstrap import build_service  # noqa: E402
-from scholar_search.server import build_server  # noqa: E402
+from scholar_search.bootstrap import build_service
+from scholar_search.server import build_server
 
 EXPECTED = {
     "wos_fetch",
@@ -50,7 +50,13 @@ async def main() -> None:
             print(f"  {name}: 被设置关闭 -> {error}")
         else:
             payload = getattr(answer, "structuredContent", None) or {}
-            print(f"  {name}:", json.dumps({k: payload.get(k) for k in ("version", "verdict", "quota")}, ensure_ascii=False)[:240])
+            print(
+                f"  {name}:",
+                json.dumps(
+                    {k: payload.get(k) for k in ("version", "verdict", "quota")},
+                    ensure_ascii=False,
+                )[:240],
+            )
 
 
 if __name__ == "__main__":
