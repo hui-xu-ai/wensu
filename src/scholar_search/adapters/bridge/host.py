@@ -67,6 +67,7 @@ class BridgeHost:
         clock: Callable[[], float] = time.monotonic,
         late_replies: Callable[[str, dict[str, Any], str], None] | None = None,
         lease_checker: Callable[[dict[str, Any]], str | None] | None = None,
+        frame_hook: Callable[[dict[str, Any]], bool] | None = None,
     ) -> None:
         self._in = stdin or sys.stdin.buffer
         self._out = stdout or sys.stdout.buffer
@@ -81,6 +82,10 @@ class BridgeHost:
         # Optional gate on the *sender's* lease, checked before a frame is written. Installed by
         # the native host; a host without it behaves exactly as before (docs/protocol-lease.md §3).
         self._lease_checker = lease_checker
+        # First say over every frame the extension sends (ADR 0042). The transport
+        # stays pure: the native host uses this to log heartbeat frames, which it
+        # owns because the log path is its policy. True means the frame is consumed.
+        self._frame_hook = frame_hook
         self._closed = False
         self._handshaked = False
         # Filled by `_handshake` from the extension's own reply; empty until then.
@@ -105,6 +110,8 @@ class BridgeHost:
                 message = read_frame(self._in)
                 if message is None:
                     break
+                if self._frame_hook is not None and self._frame_hook(message):
+                    continue
                 if message.get("type") in {"action_result", "hello_ack"}:
                     request_id = str(message.get("id", ""))
                     late: tuple[str, dict[str, Any], str] | None = None

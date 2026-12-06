@@ -687,6 +687,25 @@ async function selectFigures(tabId) {
 let port = null;let boundTabId = null;
 let reconnectDelayMs = 3000;
 
+// ADR 0042: the bridge's keep-alive. An MV3 worker is recycled whenever the
+// browser decides, and a long-idle worker being woken by the *first action* was
+// how a cold bridge used to be discovered — at quota cost, with a broken content
+// channel and a remediation that needed a person. The alarm below is the
+// browser's own promise to pull this worker up once a minute; waking on the
+// alarm instead re-runs the startup path (native channel, work tab) before any
+// plan needs it, and one `{"cmd": "heartbeat"}` frame tells the host the bridge
+// is alive. The host only writes a log line — no page is touched, no verb is
+// spent, no quota moves. The kernel pairs this with a pre-plan grace window.
+const HEARTBEAT_ALARM = "wensu-heartbeat";
+
+chrome.alarms.onAlarm.addListener((alarm) => {
+  if (!alarm || alarm.name !== HEARTBEAT_ALARM) return;
+  // Reuse the ordinary channel management: `connect()` is a no-op while the
+  // native port lives and reconnects (re-binding the work tab) when it does not.
+  connect();
+  if (port) port.postMessage({ cmd: "heartbeat" });
+});
+
 function connect() {
   if (port) return;
   try {
@@ -1985,6 +2004,9 @@ async function onHostMessage(message, channel) {
 
 chrome.runtime.onInstalled.addListener(connect);
 chrome.runtime.onStartup.addListener(connect);
+// Registered on every worker start: the alarm survives worker recycling, and
+// re-creating it just resets its phase (ADR 0042).
+chrome.alarms.create(HEARTBEAT_ALARM, { periodInMinutes: 1 });
 watchNewWindows();
 connect();
 

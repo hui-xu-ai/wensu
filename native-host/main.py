@@ -20,7 +20,7 @@ import time
 from pathlib import Path
 
 from scholar_search import __version__ as VERSION
-from scholar_search.adapters.bridge.host import BridgeHost
+from scholar_search.adapters.bridge.host import BridgeHost, write_frame
 from scholar_search.adapters.bridge.policy import TRUSTED_DOMAINS, narrow_domains
 from scholar_search.core.config import ensure_host_runtime, host_runtime_dir
 from scholar_search.core.lease import LeaseStore, archive_late_reply, lease_check
@@ -240,6 +240,24 @@ def _log(message: str) -> None:
         pass
 
 
+def _handle_bridge_frame(message: dict[str, object]) -> bool:
+    """The extension's alarm heartbeat (ADR 0042): log it, answer ok, consume it.
+
+    This is the whole point of the heartbeat — `_log` writes the line whose
+    timestamp the kernel reads as `bridge_last_seen`, so a worker woken by its
+    alarm proves the bridge is alive without touching a page or spending quota.
+    Not a verb: the action vocabulary stays closed; this is a host protocol
+    command in the shape of `info`/`shutdown`, arriving over native messaging.
+    """
+
+    if message.get("cmd") != "heartbeat":
+        return False
+    _log("heartbeat")
+    with contextlib.suppress(OSError, ValueError):
+        write_frame(sys.stdout.buffer, {"type": "heartbeat_ack", "ok": True})
+    return True
+
+
 def read_endpoint() -> tuple[int, str] | None:
     path = host_runtime_dir() / ENDPOINT_NAME
     try:
@@ -326,6 +344,8 @@ def main() -> int:
             ),
             # A frame whose lease was superseded is refused here, before it reaches the browser.
             lease_checker=lease_check,
+            # ADR 0042: heartbeat frames are logged (and answered) by the host itself.
+            frame_hook=_handle_bridge_frame,
         )
         token = secrets.token_urlsafe(24)
         domains = (

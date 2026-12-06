@@ -52,6 +52,12 @@ function makeBrowser(seed = []) {
       getURL: (p) => `chrome-extension://test/${p}`,
       lastError: undefined,
     },
+    // ADR 0042: the worker registers its heartbeat alarm at startup; this probe
+    // never fires one, so the stub only lets registration succeed.
+    alarms: {
+      onAlarm: { addListener() {} },
+      create() {},
+    },
     storage: {
       session: {
         get: async (key) => ({ [key]: session.get(key) }),

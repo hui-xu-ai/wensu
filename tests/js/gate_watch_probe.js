@@ -55,6 +55,12 @@ function makeBrowser() {
       getURL: (p) => `chrome-extension://test/${p}`,
       lastError: undefined,
     },
+    // ADR 0042: the worker registers its heartbeat alarm at startup. The probe
+    // never fires one, so the stub only lets registration succeed.
+    alarms: {
+      onAlarm: { addListener() {} },
+      create() {},
+    },
     // Real storage matters here: the work tab is remembered in it, so a stub that forgets
     // would make the second `workTab()` call create a different tab — and the probe would
     // then mutate a tab the navigation never touched.

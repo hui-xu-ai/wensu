@@ -25,7 +25,7 @@ from .core.planner import Planner
 from .core.policy import PolicyEngine
 from .core.registry import ChannelRegistry
 from .core.risk import RiskGuard
-from .core.service import ScholarService
+from .core.service import BridgeWatch, ScholarService
 
 # What one action costs, in quota units. One unit = one action whose verb is in
 # `NETWORK_VERBS` (see `core/planner.py`), so these numbers are plan properties, not
@@ -131,6 +131,21 @@ def _bridge_remediation(last_seen: str | None) -> dict[str, object]:
         "last_seen": last_seen,
         "human_step_required": True,
     }
+
+
+def _bridge_profile_running() -> bool | None:
+    """Whether the recorded profile's browser is up, for the kernel's wake gate (ADR 0042).
+
+    `None` — no profile recorded, or the lock cannot be probed — must not turn
+    into a wait: the grace window is only for a browser proven to be running.
+    """
+
+    from .core import browser as browser_cfg
+
+    recorded = browser_cfg.load()
+    if recorded is None:
+        return None
+    return browser_cfg.profile_is_running(recorded)
 
 
 def _extension_version(extension_dir: Path | str) -> str | None:
@@ -414,6 +429,14 @@ def build_service() -> ScholarService:
         cache=cache,
         status_provider=status,
         risk=risk,
+        # ADR 0042: the pre-plan wake gate. The readers live here (the host log's
+        # tail, the profile's browser lock) and are injected so the kernel stays
+        # testable; `None` would simply leave the gate off.
+        bridge_watch=BridgeWatch(
+            last_seen=_last_host_activity,
+            profile_running=_bridge_profile_running,
+            remediation=_bridge_remediation,
+        ),
         # Resource split made explicit (F41-01): the quota file is machine-scoped since ADR 0029,
         # but this home's page cache, captures and last-job marker are not.
         home_dir=app_home(),

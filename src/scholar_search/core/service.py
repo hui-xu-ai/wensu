@@ -17,9 +17,9 @@ import uuid
 from collections.abc import Callable, Sequence
 from contextlib import AbstractContextManager, suppress
 from dataclasses import dataclass, replace
-from datetime import datetime
+from datetime import datetime, timedelta
 from pathlib import Path
-from typing import Any, ClassVar, Literal
+from typing import Any, ClassVar, Literal, NamedTuple
 from urllib.parse import urlparse
 
 from .. import __version__, library
@@ -39,6 +39,7 @@ from .contracts import (
 )
 from .errors import (
     ActionError,
+    BridgeError,
     ChannelError,
     LockUnavailable,
     ParseError,
@@ -594,6 +595,112 @@ def _strip_scripts(payload: bytes) -> bytes:
     return _SCRIPT_TAG.sub(b"", without_blocks)
 
 
+class BridgeWatch(NamedTuple):
+    """What the kernel needs to watch the bridge's liveness (ADR 0042).
+
+    Injected by `bootstrap.build_service`, because the readers live there: the
+    host log's tail timestamp and the profile's browser lock are environment
+    facts, not service logic. The clock and sleeper are part of the same tuple
+    so the gate is testable without real time.
+    """
+
+    last_seen: Callable[[], str | None]
+    profile_running: Callable[[], bool | None]
+    remediation: Callable[[str | None], dict[str, object]]
+    now: Callable[[], datetime] = datetime.now
+    sleep: Callable[[float], None] = time.sleep
+
+
+# How long the host's log may go without a line before the bridge is presumed
+# cold. The extension's alarm heartbeat runs every minute, so four minutes of
+# silence is several missed heartbeats, not one (ADR 0042: 3–5 minutes).
+_BRIDGE_FRESH_AFTER_S = 240.0
+# One full alarm cycle plus the worker's wake latency: the alarm is the browser's
+# promise to pull the worker up, so waiting past one cycle waits for a promise
+# already broken.
+_BRIDGE_GRACE_S = 70.0
+_BRIDGE_POLL_S = 5.0
+
+
+def _host_stamp_age(stamp: str | None, now: datetime) -> float | None:
+    """Seconds since the host last logged, or None when it never did.
+
+    The stamp is a `host.log` line prefix, `%Y-%m-%d %H:%M:%S` in local time: the
+    host writes `time.strftime` and the watch reads `datetime.now`, so the two
+    clocks only have to agree with each other, not with UTC. A stamp slightly
+    ahead of the clock reads as zero, not negative.
+    """
+
+    if not stamp:
+        return None
+    try:
+        moment = datetime.strptime(stamp, "%Y-%m-%d %H:%M:%S")
+    except ValueError:
+        return None
+    return max(0.0, (now - moment).total_seconds())
+
+
+def _await_bridge_handshake(
+    watch: BridgeWatch,
+    *,
+    fresh_after_s: float = _BRIDGE_FRESH_AFTER_S,
+    grace_s: float = _BRIDGE_GRACE_S,
+    poll_s: float = _BRIDGE_POLL_S,
+) -> dict[str, object] | None:
+    """The pre-plan wake gate (ADR 0042): wait out a cold bridge, or refuse.
+
+    `None` means the plan may proceed. A dict is the refusal: the watch's own
+    remediation payload, plus how long this gate held the plan.
+
+    A cold bridge is not the same failure as a dead one, and the two answers must
+    stay different:
+
+    - **Fresh** — the host logged within `fresh_after_s`: proceed. The extension's
+      alarm heartbeat keeps this true whenever its worker is alive.
+    - **Stale, profile not running** (or the probe cannot tell): proceed *without
+      waiting*, into the existing fast-fail — pinning a host that is not there
+      refuses with its own remediation, and waiting would only delay that answer.
+    - **Stale, profile running**: hold one grace window. An alarm-woken worker
+      reconnects the native channel, and either its heartbeat or the host start
+      that reconnect causes refreshes the stamp. If the window closes with no
+      heartbeat, refuse: the plan would otherwise spend its first actions
+      discovering what `bridge_last_seen` already said.
+    """
+
+    stamp = watch.last_seen()
+    age = _host_stamp_age(stamp, watch.now())
+    if age is not None and age <= fresh_after_s:
+        return None
+    # `False` (the lock is free) and `None` (cannot tell) both mean "do not wait":
+    # the window is only for a browser that is proven to be there.
+    if watch.profile_running() is not True:
+        return None
+    deadline = watch.now() + timedelta(seconds=grace_s)
+    while watch.now() < deadline:
+        watch.sleep(poll_s)
+        stamp = watch.last_seen()
+        age = _host_stamp_age(stamp, watch.now())
+        if age is not None and age <= fresh_after_s:
+            return None
+    refusal = dict(watch.remediation(stamp))
+    refusal["waited_s"] = grace_s
+    return refusal
+
+
+class BridgeStale(BridgeError):
+    """The bridge logged nothing for minutes and did not wake in the grace window.
+
+    Carries the watch's refusal payload as `diagnostics`, which is where the server
+    already looks for facts a message cannot hold. Being a `BridgeError`, the
+    server reports it as a bridge problem: not retryable without an external
+    change — the person has to reload or click the extension.
+    """
+
+    def __init__(self, refusal: dict[str, object]) -> None:
+        super().__init__(str(refusal.get("diagnosis") or "bridge stale and did not wake"))
+        self.diagnostics = refusal
+
+
 class _BrowserTransaction:
     """The browser lock plus the adapter that lock protects.
 
@@ -613,6 +720,10 @@ class _BrowserTransaction:
         self._lock.__enter__()
         self._service._transaction_depth += 1
         try:
+            # ADR 0042: before the host is pinned — a host that answers the pin
+            # probe can still sit in front of a recycled worker, and the first
+            # action is exactly where that used to be discovered, at quota cost.
+            self._service._bridge_wake()
             # Fail here, not halfway through: a profile that is explicitly requested
             # but not running must not silently fall back to another browser.
             self._service._pin_transaction_host()
@@ -718,6 +829,7 @@ class ScholarService:
         risk: RiskGuard | None = None,
         bridge_probe: Callable[[], bool] | None = None,
         home_dir: Path | None = None,
+        bridge_watch: BridgeWatch | None = None,
     ) -> None:
         self._registry = registry
         self._adapter_factory = adapter_factory
@@ -739,6 +851,9 @@ class ScholarService:
         # still takes effect — binding it at construction time froze the reference.
         self._bridge_probe = bridge_probe or (lambda: BridgeAdapter.probe())
         self._risk = risk
+        # ADR 0042: the pre-plan wake gate. `None` keeps every caller that does
+        # not wire a watch (all existing tests, hand-built services) unchanged.
+        self._bridge_watch = bridge_watch
         # Pinned for the duration of a browser transaction so a search cannot submit
         # to one host and read from another. Depth guards re-entry.
         self._pinned_adapter: Any = None
@@ -3209,6 +3324,22 @@ class ScholarService:
             if isinstance(reason, str) and reason.strip():
                 message = f"{message} [{reason.strip()[:160]}]"
         return message
+
+    def _bridge_wake(self) -> None:
+        """Hold one grace window for a cold bridge, then refuse (ADR 0042).
+
+        Once per browser transaction, not per action: the window delays the
+        caller, and every action after the first rides the same wake-up.
+        """
+
+        watch = self._bridge_watch
+        # The outermost transaction owns the wait; a nested one is already past
+        # its own gate.
+        if watch is None or self._transaction_depth != 1:
+            return
+        refusal = _await_bridge_handshake(watch)
+        if refusal is not None:
+            raise BridgeStale(refusal)
 
     def _pin_transaction_host(self) -> None:
         """Choose the host for this transaction, once, and refuse if it is ambiguous.
