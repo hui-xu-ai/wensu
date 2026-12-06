@@ -4,6 +4,14 @@ All notable changes to this project are documented here.
 Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 Versioning: [Semantic Versioning](https://semver.org/).
 
+## [0.19.15] - 2026-12-06
+
+### Fixed — order_applied 不再谎报
+
+导出路径本来就会先点站点排序再导出（顺序实测与页面逐条一致），但响应一直报 order_applied: false，
+因为判断只覆盖抓取模式。现在两种模式都如实上报，order_source 区分 site-export / site-capture。
+实测：wos_fetch(order="date") → order_applied: true, order_source: "site-export"。
+
 ## [0.19.14] - 2026-12-06
 
 ### Changed — 抓取响应说明 	otal 与 etched 的口径差异

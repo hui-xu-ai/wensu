@@ -1054,7 +1054,9 @@ def build_server(service: ScholarService) -> FastMCP:
             "query": query,
         }
         stored = batches.save(records, meta)
-        site_order = bool(order) and mode == "capture" and channel == "webofscience"
+        # 导出路径同样会先点站点排序再导出（顺序实测与页面一致），所以两种模式都算"站点排序已生效"；
+        # 抓取路径的 order 是站点排序，导出路径的 order 也是——只是实现不同。
+        site_order = bool(order) and channel == "webofscience"
         return {
             "status": "ok",
             "batch": stored["batch"],
@@ -1063,7 +1065,9 @@ def build_server(service: ScholarService) -> FastMCP:
             "total": page.total,
             "meta": meta,
             "order_applied": site_order,
-            "order_source": "site" if site_order else "none",
+            "order_source": (
+                ("site-export" if mode == "export" else "site-capture") if site_order else "none"
+            ),
             "quota_charged": (
                 max(0, before - after) if before is not None and after is not None else 0
             ),
