@@ -4,6 +4,39 @@ All notable changes to this project are documented here.
 Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 Versioning: [Semantic Versioning](https://semver.org/).
 
+## [0.19.16] - 2026-12-06
+
+### Fixed — 全量验收（2026-12-06 第 2 轮）发现的四批缺陷
+
+- **records_select 渠道不适用筛选（R6）**：CNKI 批没有影响因子字段，对它用 `min_impact_factor`
+  原来把全批当"缺字段"排除（实测 200 条全排除、`filter_not_applicable` 恒空）。现在按**渠道属性**
+  报告 `filter_not_applicable` 并停用该筛选；webofscience 批全 null 影响因子仍是"缺数据"，skipped
+  排除语义不变（回归测试锁住）。
+- **GUI（G5/G3a/P6）**：本地库目录不可读时，library/clean/overview 渲染与 `/api/library`、
+  `/api/status` 一律降级——200 提示页 / 500 结构化 JSON，不再让请求线程带着 PermissionError 断连
+  （验收复现：deny 读后 `GET /?tab=clean` 连接重置）。library 行与文档页补"打开 md / mhtml /
+  文件夹"表单（接线既有 `/do/open-*` 路由，零 JavaScript）；工具页加"恢复推荐组合"一键表单。
+- **page2md 转换保真（D3/D1）**：display 公式定界补成 `$$…$$`（原 `$$…$` 奇数定界让后续公式
+  错误配对、吞正文）；pandoc 缓存键 `with_tail=False`（原键把公式尾部正文卷进"latex"，实测
+  19 条缓存 16 条脏）；表格按 rowspan/colspan 列偏移落格（续行不再右补错列，MDPI 表 2 实测
+  左对齐归位）；References 不再丢弃——编号条目落 `references.csv`（响应带 `references_csv` /
+  `references`），md 保持精简、按需查文献；`$` 奇偶终检进 warnings；"输入被替换"告警的
+  KeyError 隐患修复（遗留 #15）。
+- **验收工具**：探针逐项单列被设置关闭的工具（原来只单列 status）；`dump-tools` 增
+  `--check --installed`——安装态自洽校验（修正 2026-12-06 验收"安装包不带 schema"的误判：
+  wheel 经 `assets/schemas/` 携带一致副本）；release-check 增"同号漂移"闸门（pyproject 版本
+  已有同名 tag 时 HEAD 必须就在该 tag——0.19.15 的 4 个 tag 后 docs 提交即此形态）。
+- 顺修 CHANGELOG 0.19.14 条目与 server.py `_fetch` 注释里被 `\t`/`\f` 转义吃掉的字符。
+
+### Added — 桥接冷启动唤醒（ADR 0042，验收红线）
+
+扩展长闲后 MV3 worker 被回收、host 随管道关闭退出，首个动作连续失败且需人工点图标恢复
+（验收实测：`ACTION_CONTENT_NOT_READY` 收 1 → `ACTION_BRIDGE_TIMEOUT` 收 3）。现在：扩展注册
+约 1 分钟周期 `chrome.alarms` 心跳——alarm 拉起 worker、重连后向 host 发零额度 ping，host 记
+日志即刷新 `bridge_last_seen`；内核在每个动作计划前检查新鲜度，过期且浏览器在运行时最多等
+70 秒宽限窗（容忍 host 重启换端口），窗内未醒才拒绝并给人工步 remediation——profile 未运行仍
+fast-fail 不白等。四线 0.19.16 联动，装后需 `edge://extensions` 重载扩展。
+
 ## [0.19.15] - 2026-12-06
 
 ### Fixed — order_applied 不再谎报
@@ -14,13 +47,13 @@ Versioning: [Semantic Versioning](https://semver.org/).
 
 ## [0.19.14] - 2026-12-06
 
-### Changed — 抓取响应说明 	otal 与 etched 的口径差异
+### Changed — 抓取响应说明 total 与 fetched 的口径差异
 
-	otal 是站点命中数（**未**按年份过滤），etched 是本地保留数。此前两者并列出现，读者会以为漏抓
-（实测 CNKI「钠离子电池 固态电解质」2024–2026：	otal 174 / etched 84，实为年份过滤与批次上限）。
+total 是站点命中数（**未**按年份过滤），fetched 是本地保留数。此前两者并列出现，读者会以为漏抓
+（实测 CNKI「钠离子电池 固态电解质」2024–2026：total 174 / fetched 84，实为年份过滤与批次上限）。
 
-响应 meta 现在带 iltered_out（沿用契约里已有的 SearchPage.dropped_year），并在 
-ext 里写清
+响应 meta 现在带 filtered_out（沿用契约里已有的 SearchPage.dropped_year），并在 
+next 里写清
 "站点命中 N 条，本地按年份保留 M 条（筛除 K 条）"。
 
 ## [0.19.13] - 2026-12-05
@@ -456,7 +489,7 @@ UTF-8-BOM，Excel 可直接打开）。AI 需要看某条链接时按序号查�
 
 * 重读门槛从 
 o_response > 0 提到 **≥2**：1 条通常只是某张边角图（封面/摘要），不值得多一次导航；
-* 重读没有带来更多图时也照样记账：igures_retry.attempted = true，quota_charged 合计两次导航。
+* 重读没有带来更多图时也照样记账：figures_retry.attempted = true，quota_charged 合计两次导航。
 
 `background-0.17.4.js`。
 
@@ -1270,31 +1303,31 @@ ADR 0030 第二片：身份字段从"报告"变成"参与判定"，并给未确�
 0.14.41 复验（docs/reviews/wensu-0.14.41-retest-2026-11-27.md）的三项：2 条 P1、1 条 P2。三项都是
 把 policy.state_path 指到共享目录后**推导出来的路径跟着跑**造成的。
 
-墙协议这次在真实链路里**首次真正执行**：wait_gate_clear 被宿主放行、实际等待约 6.1 s、中间页自行
+墙协议这次在真实链路里**首次真正执行**：await_gate_clear 被宿主放行、实际等待约 6.1 s、中间页自行
 清除后同一次调用继续捕获；被动观测在等待期间记录到 Edge 前台且最大化（23 个样本）。身份字段也成立：
 四条真实 goto 各自有非空且互不相同的 
-avigation_id，顶层与 vidence 等于该篇最后一条 goto。
+avigation_id，顶层与 evidence 等于该篇最后一条 goto。
 
 ### Fixed — 文档不该跟着配额搬家（F41-01，P1）
 
 page-read.json、pages/.probe、pages/<DOI>/ 原本从 policy.state_dir 及其 parent 推导。配额移到
 浏览器目录后，它们一起搬了过去：两个 home 的文献会互相读到、互相覆盖，真实样本的捕获确实落在了
-rowser-state/pages/...。
+browser-state/pages/...。
 
-ScholarService 现在有显式的 home_dir（uild_service 传 pp_home()）：页面缓存、pages/、审计与
-缓存库仍按 home 计；rowser_state_paths() 只交出配额、冷却与锁。已落到共享目录的捕获**不自动搬回**
+ScholarService 现在有显式的 home_dir（build_service 传 app_home()）：页面缓存、pages/、审计与
+缓存库仍按 home 计；browser_state_paths() 只交出配额、冷却与锁。已落到共享目录的捕获**不自动搬回**
 （会覆盖、会丢哈希证据），docs/adr/0029 给了"先记哈希 → 复制 → 核对 → 再删"的手工步骤。
 
 ### Fixed — 首次迁移的检查与写入不原子（F41-02，P1）
 
-dopt_legacy_state 先 xists() 再 write_bytes()：两个进程第一次启动时都能看到"还没有文件"，
+adopt_legacy_state 先 exists() 再 write_bytes()：两个进程第一次启动时都能看到"还没有文件"，
 后完成的旧副本会覆盖已经建立的额度（回放里 77 被写成 11）。现在检查与发布在同一把跨进程锁内完成，
 重新检查后经临时文件 os.replace 原子落地；仍是**先到者胜**，不按数值大小挑来源。旧文件永不删除。
 
 ### Fixed — last_job 写共享目录、status 读 home（F41-03，P2）
 
-真实 MDPI 读取成功后紧接 status，rowser_busy=false 但 last_job=null：写入方跟着共享策略目录走，
-读取方仍固定读 pp_home()/state/last-job.json。现在两者用同一处 home_dir/state/last-job.json，
+真实 MDPI 读取成功后紧接 status，browser_busy=false 但 last_job=null：写入方跟着共享策略目录走，
+读取方仍固定读 app_home()/state/last-job.json。现在两者用同一处 home_dir/state/last-job.json，
 并新增一条回归：读取写入的 job，status 的读取函数必须能拿到同一个 job_id。
 
 `background-0.14.42.js`（worker 内容未变，按缓存规则改名）。
@@ -1302,23 +1335,23 @@ ScholarService 现在有显式的 home_dir（uild_service 传 pp_home()）：�
 
 ### Added — 回包报告 tab 与 navigation 身份（ADR 0030 第一片，只报不判）
 
-goto 回包现在带 	ab_id（浏览器实际导航的标签页）与 
+goto 回包现在带 tab_id（浏览器实际导航的标签页）与 
 avigation_id（这一次导航，而不是该标签页的一生），
-snapshot 回包带 	ab_id；page_read 把两者放进顶层与 vidence。目的只有一个：让"这页是不是我刚导航的
+snapshot 回包带 tab_id；page_read 把两者放进顶层与 evidence。目的只有一个：让"这页是不是我刚导航的
 那一次"从**事后推断**变成**可核对的事实**。
 
 判定逻辑一个字没改——identity / capture_sha256 仍然决定结果。改判定要等这些字段在真实链路里跑一轮，
 确认每次读取都齐、都自洽之后再单独做（ADR 0030 第二片：捕获必须带 
 avigation_id、标签页租约、
-内核指定 	ab_id）。
+内核指定 tab_id）。
 
 `background-0.14.41.js`。
 ## [0.14.40] - 2026-11-26
 
 ### Changed — 配额与冷却也归浏览器（ADR 0029 第二片）
 
-quota.json、cooldown.json 与 rowser.lock 现在一起放在浏览器状态目录
-（rowser_state_paths()）。两个 SCHOLAR_SEARCH_HOME 驱动同一个浏览器时，不再各自拥有一份
+quota.json、cooldown.json 与 browser.lock 现在一起放在浏览器状态目录
+（browser_state_paths()）。两个 SCHOLAR_SEARCH_HOME 驱动同一个浏览器时，不再各自拥有一份
 "每日 300"和一份"24 小时冷却"——那两样东西本来描述的是这台机器对站点做了什么。
 
 **迁移规则：读旧文件、写新文件、永不删除。** 首次运行把旧 home 的 state/quota.json、
@@ -1332,7 +1365,7 @@ state/cooldown.json 复制到共享位置；共享位置已存在时不再读旧
 
 浏览器是一个资源，SCHOLAR_SEARCH_HOME 却可以有多个（隔离验收、CI、桌面各一个），每个 home 各自持有
 <home>/state/browser.lock，于是两个进程都以为独占浏览器、实际交错导航。锁现在放在
-rowser_state_dir()（默认 %LOCALAPPDATA%\scholar-search\browser-state，可用
+browser_state_dir()（默认 %LOCALAPPDATA%\scholar-search\browser-state，可用
 SCHOLAR_SEARCH_BROWSER_STATE 覆盖），status.browser_busy 探同一把锁。
 
 **配额与冷却仍按 home 计**：把它们搬过去会改变既有行为并需要迁移（首次运行从旧文件读一次、写共享位置、
@@ -1343,12 +1376,12 @@ SCHOLAR_SEARCH_BROWSER_STATE 覆盖），status.browser_busy 探同一把锁。
 
 ### Fixed — 0.14.36 与 0.14.37 发布的 worker 里没有窗口聚焦
 
-那一版我只改了工作区的 xtension/background-*.js，没有 git add：tag 里没有这份改动，CI 从 tag
+那一版我只改了工作区的 extension/background-*.js，没有 git add：tag 里没有这份改动，CI 从 tag
 构建，于是两个已发行版本的 worker 仍只设 state: "maximized"。本地 
-elease-check 的 ssets 门
+elease-check 的 assets 门
 只校验"引用的文件存在"，而本地 wheel 读的是工作区——两边都看不见这个差异。
 
-本版把改动真正入库，并新增一道门 committed：**发行前先提交，门会比对 xtension/、src/、
+本版把改动真正入库，并新增一道门 committed：**发行前先提交，门会比对 extension/、src/、
 skills/、pyproject.toml 与 HEAD**，任何"只在磁盘上"的发售文件都会让它失败。发布流程因此改为
 "提交 → 跑门 → 打 tag"。
 
@@ -1357,17 +1390,17 @@ skills/、pyproject.toml 与 HEAD**，任何"只在磁盘上"的发售文件都�
 
 ### Added — 「上一个动作还在跑吗」现在能看见了
 
-page_read 一次调用跑完整个计划，所以拿到 	imeout 的调用方没有任何办法判断上一个计划是否已经终结
+page_read 一次调用跑完整个计划，所以拿到 timeout 的调用方没有任何办法判断上一个计划是否已经终结
 （P5 验收原话）。status 现在报两个字段，都不发浏览器动作：
 
-* rowser_busy — 用现有的 state/browser.lock 非阻塞试取：取不到就说明有读取正在进行；
-* last_job — state/last-job.json，记录 job_id/	erminal/stage/
+* browser_busy — 用现有的 state/browser.lock 非阻塞试取：取不到就说明有读取正在进行；
+* last_job — state/last-job.json，记录 job_id/terminal/stage/
 eason/doi/publisher/
-  quota_charged/capture_sha256 与 inished_at，rief 与完整回包都带。
+  quota_charged/capture_sha256 与 finished_at，brief 与完整回包都带。
 
 ### Fixed — 落点与预热的两处口径
 
-* 出版社用**首页**回答深链时，不再报成 bstract_only（那读起来像"这篇没有正文"）：捕获地址是站点根
+* 出版社用**首页**回答深链时，不再报成 abstract_only（那读起来像"这篇没有正文"）：捕获地址是站点根
   路径且页面上没有 DOI ⇒ 
 o_page / landing_home，不发布、不写缓存。P5 验收里 ACS 那篇 192 词就是这么来的。
 * warm_up 的 opened[] 带回 **landing_host / landing_url**：预热是按**子域**生效的（Wiley 的
@@ -1378,10 +1411,10 @@ o_page / landing_home，不发布、不写缓存。P5 验收里 ACS 那篇 192 �
 
 ### Fixed — the gate wait maximized the window but did not bring it forward
 
-wait_gate_clear asked for state: "maximized" only. A maximized window that sits behind
+await_gate_clear asked for state: "maximized" only. A maximized window that sits behind
 whatever the person is looking at is still invisible, which defeats the one thing the action
 exists for (P5 retest 2026-11-26, F34-01: the branch had never run, and the report pointed out the
-code never asked for focus). It now asks for ocused: true before activating the tab, and a test
+code never asked for focus). It now asks for focused: true before activating the tab, and a test
 keeps the branch asking.
 
 `background-0.14.36.js`, as the cache-busting rule requires.
@@ -1390,14 +1423,14 @@ keeps the branch asking.
 ### Fixed — the native host refused the verb ADR 0027 had approved
 
 The host keeps its own copy of the action vocabulary on purpose (a compromised extension cannot
-widen the scope), and wait_gate_clear was added to the kernel's list only. The action passed the
+widen the scope), and await_gate_clear was added to the kernel's list only. The action passed the
 kernel's capability gate and was refused by the host **before** the frame reached the extension, so
-the wait never ran: the P5 retest saw locked / gate_wait_unavailable / waited: false /
+the wait never ran: the P5 retest saw blocked / gate_wait_unavailable / waited: false /
 wait_reason: policy.verb on a real Wiley gate (F34-01).
 
 A cross-layer contract test now requires the kernel's VERBS, the host's VERBS, the publisher
 manifest and the shipped worker's CAPABILITIES to all cover what a page read plans — and calls the
-host's own alidate_request with the parameters a read actually sends. Testing only the worker's
+host's own validate_request with the parameters a read actually sends. Testing only the worker's
 capability list is what let the same class of mistake through twice.
 
 `background-0.14.35.js`, as the cache-busting rule requires (worker unchanged since 0.14.34).
@@ -4700,10 +4733,10 @@ the failure surfaced, so the guard bought nothing on the one path it was written
 Two changes:
 
 - **PolicyEngine.refund()** gives back a reservation for a request that never left the machine.
-  Narrow on purpose: only ridge.* failures refund. A request that timed out mid-flight is **not**
+  Narrow on purpose: only bridge.* failures refund. A request that timed out mid-flight is **not**
   refunded, because the site may well have seen it — refunding those would make the counter lie in
   the other direction, which is worse for the site this limit exists to protect.
-- **ridge_probe is injectable** on ScholarService and resolved lazily, so a test with a stub
+- **bridge_probe is injectable** on ScholarService and resolved lazily, so a test with a stub
   adapter is not blocked by a real probe and monkeypatch.setattr(BridgeAdapter, "probe", …) still
   takes effect. Binding the reference at construction time froze it.
 
@@ -4736,11 +4769,11 @@ The skill now opens with a table from scenario to tool, with the cost of each:
 | 只要命中数 | search + limit:1, fields:["title"] | 3 / 4, tiny response |
 | 看某篇完整信息 | detail（URL 或 DOI） | 0 cached / 1 live |
 | 看多篇 | detail_many | same per record |
-| 存成文件 | xport + out_path | 0 |
+| 存成文件 | export + out_path | 0 |
 | 查额度 / 桥接 | status | 0 |
 
-It also names the three savings that are easiest to miss: ields projection, local_sort being
-free where site_sort is not, and xport(out_path) costing neither quota nor context.
+It also names the three savings that are easiest to miss: fields projection, local_sort being
+free where site_sort is not, and export(out_path) costing neither quota nor context.
 ## [0.12.24] - 2026-11-09
 
 Closes the remaining items from the 2026-11-09 incident report: BUG-04 through BUG-12, and DOC-01
