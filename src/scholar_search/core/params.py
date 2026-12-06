@@ -81,7 +81,7 @@ ALLOWED_KEYS: dict[str, frozenset[str]] = {
     "await_gate_clear": frozenset({"halt_titles", "halt_url_markers", "timeout_ms", "poll_ms"}),
 }
 
-WAIT_STATES = frozenset({"visible", "hidden"})
+WAIT_STATES = frozenset({"visible", "hidden", "present"})
 # `goto` normally drives the one work tab. `open: "new"` opens a separate tab for a single
 # navigation, `close: "disposable"` blanks those tabs on the next navigation (a blank tab can
 # be reused; a closed one cannot), and `wait: "none"` returns as soon as the navigation is

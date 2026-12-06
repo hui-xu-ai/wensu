@@ -46,8 +46,15 @@ SORT = {
 NEXT_PAGE = "button[data-ta='next-page-button']"
 PAGE_BOX = "input#snNextPageTop"
 
-# Present only once the result list has rendered. The plan waits for it before
-# scrolling, because a scroll on an unrendered list triggers no lazy load.
+# Present only once the result list has rendered. The plan waits for it before reloading,
+# because reloading an unrendered form throws the query away.
+#
+# `present`, not `visible`: the pager sits at the foot of the page, so on any page taller
+# than the viewport it is never "visible" in the sense the extension checks, and a
+# 6-hit search (one page, pager disabled) timed out waiting for it (2026-12-06). Presence is
+# also the honest signal — the pager is rendered exactly when a result list exists,
+# whatever the page size happens to be. Paging itself stays in `pagination()`, which clicks
+# this button only when the caller actually needs another page.
 RESULT_READY = NEXT_PAGE
 
 # The alert the site answers a submitted expression with when there is no result list to

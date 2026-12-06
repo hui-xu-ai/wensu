@@ -162,6 +162,38 @@ def test_capture_wait_only_waits_for_the_payload() -> None:
     assert not hidden, "a ready marker that is often already set cannot be waited out"
 
 
+def test_result_ready_is_waited_for_by_presence_not_visibility() -> None:
+    """6 hits fit one page, so the search must not depend on the pager being on screen.
+
+    The pager sits at the foot of the results page. Waiting for it to be *visible* made a
+    6-hit search (pager present but off-screen, and disabled because there is only one page)
+    burn its whole 15 s deadline and then charge 3 units for a timeout (2026-12-06).
+    """
+
+    waits = [
+        a
+        for a in plan_search.build(_query()).actions
+        if a.verb == "wait_for" and a.params.get("selector") == "button[data-ta='next-page-button']"
+    ]
+    assert waits, "the plan must still wait for the result list to render"
+    assert all(a.params.get("state") == "present" for a in waits), waits
+    assert all("timeout_ms" in a.params for a in waits), "the wait must carry its own budget"
+
+
+def test_export_plan_waits_for_presence_too() -> None:
+    """Same marker, same rule, on the export path (it has two such waits)."""
+
+    from scholar_search.channels.webofscience.v2026_11 import plan_export
+
+    waits = [
+        a
+        for a in plan_export.build_after_click(_query()).actions
+        if a.verb == "wait_for" and a.params.get("selector") == "button[data-ta='next-page-button']"
+    ]
+    assert waits, waits
+    assert all(a.params.get("state") == "present" for a in waits), waits
+
+
 def test_default_page_and_sort_add_no_clicks() -> None:
     clicks = [a for a in plan_search.build(_query()).actions if a.verb == "click"]
     assert len(clicks) == 1, "only the submit click should remain on the default path"

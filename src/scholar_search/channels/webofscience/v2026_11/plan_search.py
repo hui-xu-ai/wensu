@@ -201,7 +201,7 @@ def reload_and_wait(
         (
             Action(
                 "wait_for",
-                {"selector": RESULT_READY, "state": "visible"},
+                {"selector": RESULT_READY, "state": "present", "timeout_ms": RESULT_TIMEOUT_MS},
                 timeout_ms=RESULT_TIMEOUT_MS,
             ),
         )

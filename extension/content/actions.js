@@ -50,9 +50,14 @@ function isVisible(element) {
   }
 }
 
+// Existence, not visibility: a control at the bottom of a long page is present while it is
+// outside the viewport, and waiting for it to scroll itself into view never terminates
+// (2026-12-06: the Web of Science result-ready marker is a pager button at the page foot;
+// `visible` made a 6-hit search time out even though the page had rendered).
 function isPresent(element) {
   if (!element) return false;
-  return isVisible(element) || typeof element.getBoundingClientRect !== "function";
+  if (element.isConnected === false) return false;
+  return true;
 }
 
 function anyVisible(selectors) {
@@ -78,10 +83,12 @@ function anyVisible(selectors) {
 
 async function waitFor(selector, timeoutMs, state) {
   const deadline = Date.now() + timeoutMs;
+  const wantVisible = state === "visible";
   while (Date.now() < deadline) {
     let matched = false;
     try {
-      matched = isPresent(document.querySelector(selector));
+      const element = document.querySelector(selector);
+      matched = wantVisible ? isVisible(element) : isPresent(element);
     } catch (error) {
       matched = false;
     }

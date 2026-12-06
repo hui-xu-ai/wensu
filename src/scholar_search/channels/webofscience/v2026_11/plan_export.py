@@ -78,7 +78,7 @@ def build_after_click(query: SearchQuery, *, today: dt.date | None = None) -> Pl
     actions: list[Action] = [
         Action(
             "wait_for",
-            {"selector": selectors.RESULT_READY, "state": "visible"},
+            {"selector": selectors.RESULT_READY, "state": "present"},
             timeout_ms=RESULT_TIMEOUT_MS,
         ),
         # Sort before exporting: a human can sort the list and then export, so the scripted run
@@ -91,7 +91,7 @@ def build_after_click(query: SearchQuery, *, today: dt.date | None = None) -> Pl
             (
                 Action(
                     "wait_for",
-                    {"selector": selectors.RESULT_READY, "state": "visible"},
+                    {"selector": selectors.RESULT_READY, "state": "present"},
                     timeout_ms=RESULT_TIMEOUT_MS,
                 ),
                 settle(jitter(600, 1_000)),
