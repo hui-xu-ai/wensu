@@ -79,7 +79,7 @@ def test_section_titles_sharing_a_container_are_not_reported_as_sections() -> No
     <p>Spectroscopy of the copper alkynide cluster shows three emission bands at 620 nm.</p>
     </div></body></html>"""
 
-    markdown, _chars, _counters, _sections = page2md._section_markdown(html)
+    markdown, _chars, _counters, _sections, _backmatter = page2md._section_markdown(html)
 
     # One entry, not two copies of the whole article: the surviving one holds both paragraphs.
     assert markdown.count("## ") == 1, markdown[:400]
@@ -180,7 +180,7 @@ def test_mathml_to_latex_handles_fraction_and_superscript() -> None:
 
 
 def test_sections_keep_headings_and_inline_math() -> None:
-    markdown, _chars, counters, _sections = page2md._section_markdown(SECTION_HTML)
+    markdown, _chars, counters, _sections, _backmatter = page2md._section_markdown(SECTION_HTML)
 
     assert "## 1. Introduction" in markdown
     assert "## 2. Results" in markdown
@@ -189,14 +189,14 @@ def test_sections_keep_headings_and_inline_math() -> None:
 
 
 def test_block_equation_becomes_display_math() -> None:
-    markdown, _chars, _counters, _sections = page2md._section_markdown(SECTION_HTML)
+    markdown, _chars, _counters, _sections, _backmatter = page2md._section_markdown(SECTION_HTML)
 
     assert r"$$\frac{1}{2}$$" in markdown
     assert "(4)" in markdown
 
 
 def test_table_becomes_pipe_table_with_math_cells() -> None:
-    markdown, _chars, counters, _sections = page2md._section_markdown(SECTION_HTML)
+    markdown, _chars, counters, _sections, _backmatter = page2md._section_markdown(SECTION_HTML)
 
     assert counters["tables_rendered"] == 1
     assert "| k | value |" in markdown
@@ -205,7 +205,7 @@ def test_table_becomes_pipe_table_with_math_cells() -> None:
 
 def test_figure_is_placed_inline_and_copied(sample_dir: Path, tmp_path: Path) -> None:
     out = tmp_path / "out"
-    markdown, _chars, _counters, _sections = page2md._section_markdown(
+    markdown, _chars, _counters, _sections, _backmatter = page2md._section_markdown(
         sample_dir.read_text(encoding="utf-8")
     )
     localised, copied, missing = page2md._localise_images(markdown, sample_dir, out)
@@ -220,7 +220,7 @@ def test_figure_is_placed_inline_and_copied(sample_dir: Path, tmp_path: Path) ->
 
 
 def test_warning_when_page_has_no_math() -> None:
-    _markdown, _chars, counters, _sections = page2md._section_markdown(PLAIN_HTML)
+    _markdown, _chars, counters, _sections, _backmatter = page2md._section_markdown(PLAIN_HTML)
     meta = {"math_total": counters.get("math_total", 0), "math_pandoc": 0}
 
     warnings = page2md._warnings(meta)

@@ -1,0 +1,26 @@
+MIME-Version: 1.0
+Content-Type: multipart/related; boundary="synthetic-defects-boundary"
+
+--synthetic-defects-boundary
+Content-Type: text/html; charset="utf-8"
+Content-Transfer-Encoding: 8bit
+
+<!DOCTYPE html>
+<html><head><meta name="citation_title" content="A synthetic fixture article"></head>
+<body>
+<section id="s1"><h2>2. Results</h2>
+<div><p>The screening length is <math display="block"><mrow><msub><mi>λ</mi><mi>D</mi></msub><mo>=</mo><msqrt><mfrac><mn>2</mn><mn>3</mn></mfrac></msqrt></mrow></math> where <math><msub><mi>ε</mi><mi>r</mi></msub></math> is the relative permittivity and <math><msub><mi>k</mi><mi>b</mi></msub></math> is the Boltzmann constant of this synthetic membrane.</p></div>
+<div><table>
+<thead><tr><th rowspan="2">MXene Composites</th><th rowspan="2">Manufacturing Technique</th><th>MXene wt%</th><th>Young's Modulus (KPa)</th><th>Tensile Strength (KPa)</th><th>Elongation (%)</th></tr></thead>
+<tbody><tr><td>0.07</td><td>3.1 ± 0.1</td><td>71 ± 7</td><td>36.2 ± 5.2</td></tr></tbody>
+</table></div>
+</section>
+<section id="html-references_list"><h2>References</h2>
+<div>
+<p>1. Synthetic author one; synthetic author two. A first made-up reference about membranes and gels.</p>
+<p>2. Synthetic author three. A second made-up reference about crosslinked networks.</p>
+<p>3. Synthetic author four; synthetic author five. A third made-up reference for the row count.</p>
+</div>
+</section>
+</body></html>
+--synthetic-defects-boundary--

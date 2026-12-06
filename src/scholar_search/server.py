@@ -982,7 +982,10 @@ def build_server(service: ScholarService) -> FastMCP:
 
         Answers `page_md` (full text with headings, tables and formulae), `index_json` (the
         paper as a map: per-section points, key sentences, and each number with the sentence
-        it came from), plus `engine`, `math_engine` and `warnings`. Read `warnings` first —
+        it came from), plus `engine`, `math_engine` and `warnings`. Truncated references are
+        kept out of the Markdown and written to `references.csv` next to it — `references_csv`
+        is that path and `references` the row count; open it only when a citation is needed.
+        Read `warnings` first —
         they name the places where fidelity was lost (formulae that did not convert, images
         that were missing), which is what should trigger "open the PDF" advice.
         """

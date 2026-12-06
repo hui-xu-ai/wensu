@@ -2679,6 +2679,8 @@ class ScholarService:
             "math_engine": meta.get("math_engine"),
             "math_failed": meta.get("math_failed"),
             "warnings": meta.get("warnings") or [],
+            "references_csv": meta.get("references_csv") or "",
+            "references": meta.get("references") or 0,
         }
 
     def snapshot(self) -> dict[str, Any]:

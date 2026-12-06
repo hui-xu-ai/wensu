@@ -231,7 +231,11 @@ def _latex_from_math_element(element: Any) -> str:
 
     from lxml import etree
 
-    key = etree.tostring(element, encoding="unicode")
+    # `with_tail=False`: the key must be the formula alone. The default serialization also
+    # carries the text that FOLLOWS the element, so the pandoc primer was fed formula+prose
+    # and cached "latex" that kept its `$` delimiters and swallowed sentences — the mixing
+    # that survived the delimiter fix alone on the real page (2026-12-06, D3b).
+    key = etree.tostring(element, encoding="unicode", with_tail=False)
     cached = _MATH_PANDOC.get(key)
     if cached:
         return cached
@@ -268,7 +272,7 @@ def _prime_pandoc(doc: Any, limit: int = 500) -> int:
     keys: list[str] = []
     seen: set[str] = set()
     for node in doc.xpath("//math"):
-        text = etree.tostring(node, encoding="unicode")
+        text = etree.tostring(node, encoding="unicode", with_tail=False)
         if text in seen or len(text) > 20000:
             continue
         seen.add(text)
@@ -336,7 +340,9 @@ def _render_inline(element: Any, counters: dict[str, int]) -> str:
                 counters["math_truncated"] += 1
                 latex = latex[:MATH_MAX_CHARS].rstrip() + "…"
             if element is not node and node.get("display") == "block":
-                pieces.append(f" $${latex}$ ")
+                # Opened `$$`, closed with one `$`: an odd count that mispairs every formula
+                # after it and swallows prose (2026-12-06, D3b). Both ends are `$$`.
+                pieces.append(f" $${latex}$$ ")
             else:
                 pieces.append(f" ${latex}$ ")
             return
@@ -403,23 +409,49 @@ def _render_inline(element: Any, counters: dict[str, int]) -> str:
 
 
 def _table_markdown(table: Any, counters: dict[str, int]) -> str:
-    """`<table>` → GFM 管道表；`<math>` 等行内元素照常转换。"""
+    """`<table>` → GFM 管道表；`<math>` 等行内元素照常转换。
+
+    Rowspans occupy the columns of the rows below them: a continuation row is short
+    because its leading columns are taken, not because the row lacks them. Right-padding
+    such a row put every value in the wrong column (MDPI 2026-12-06, D3a), so the occupied
+    columns are carried per row and the cells that remain are placed after them.
+    """
+
+    def span_of(cell: Any, attribute: str) -> int:
+        try:
+            return max(1, min(20, int(cell.get(attribute) or 1)))
+        except ValueError:
+            return 1
 
     rows: list[list[str]] = []
+    occupied: dict[int, int] = {}
     for row in table.xpath(".//tr"):
         cells = row.xpath("./th|./td")
         if not cells:
             continue
         rendered: list[str] = []
+        carried: dict[int, int] = {}
+        column = 0
         for cell in cells:
-            span = 1
-            try:
-                span = max(1, min(20, int(cell.get("colspan") or 1)))
-            except ValueError:
-                span = 1
+            while occupied.get(column, 0) > 0:
+                rendered.append(" ")
+                if occupied[column] > 1:
+                    carried[column] = occupied[column] - 1
+                column += 1
+            colspan = span_of(cell, "colspan")
             value = _render_inline(cell, counters).replace("|", r"\|").strip() or " "
             rendered.append(value)
-            rendered.extend([" "] * (span - 1))
+            rendered.extend([" "] * (colspan - 1))
+            rowspan = span_of(cell, "rowspan")
+            if rowspan > 1:
+                for offset in range(colspan):
+                    carried[column + offset] = rowspan - 1
+            column += colspan
+        # Spans that reach past this row's last cell still cover the rows below it.
+        for index, remaining in occupied.items():
+            if index >= column and remaining > 1:
+                carried[index] = remaining - 1
+        occupied = carried
         rows.append(rendered)
     if len(rows) < 1:
         return ""
@@ -685,14 +717,24 @@ def _similar(left: str, right: str) -> bool:
     )
 
 
-def _collect_sections(doc: Any) -> list[tuple[str, int, list[str]]]:
-    """Sections in document order, backmatter cut, near-duplicate paragraphs removed."""
+def _collect_sections(doc: Any) -> tuple[list[tuple[str, int, list[str]]], list[str]]:
+    """Sections in document order, backmatter handed back separately, near-duplicates removed.
+
+    The backmatter is cut from the body exactly as before, but no longer thrown away: the
+    bibliography it holds goes to `references.csv`, so a caller can look a citation up
+    without the paper's Markdown paying for it on every read (user decision 2026-12-06).
+    """
 
     collected: list[tuple[str, int, list[str]]] = []
+    backmatter: list[str] = []
     fingerprints: list[str] = []
+    cut = False
     for title, level, paragraphs in _section_entries(doc):
         if _is_backmatter(title):
-            break
+            cut = True
+        if cut:
+            backmatter.extend(paragraphs)
+            continue
         kept: list[str] = []
         for text in paragraphs:
             if text == title:
@@ -711,7 +753,7 @@ def _collect_sections(doc: Any) -> list[tuple[str, int, list[str]]]:
             kept.extend(_split_long(_fix_decimals(text)))
         if kept:
             collected.append((title, level, kept))
-    return _adopt_orphan_tables(doc, collected)
+    return _adopt_orphan_tables(doc, collected), backmatter
 
 
 def _adopt_orphan_tables(
@@ -874,7 +916,7 @@ def _dedupe_blocks(markdown: str) -> str:
 
 def _section_markdown(
     html: str,
-) -> tuple[str, int, dict[str, int], list[tuple[str, int, list[str]]]]:
+) -> tuple[str, int, dict[str, int], list[tuple[str, int, list[str]]], list[str]]:
     """The body as Markdown, plus everything the caller needs, returned — not stashed.
 
     Sections used to travel through the module-level `_LAST_SECTIONS`, which `convert` read
@@ -907,13 +949,13 @@ def _section_markdown(
                 parent.remove(assistive)
         _OWN_COUNTERS["mathjax_graphics"] = len(doc.xpath("//mjx-container"))
 
-        sections = _collect_sections(doc)
+        sections, backmatter = _collect_sections(doc)
         blocks: list[str] = []
         characters = 0
         for title, level, paragraphs in sections:
             blocks.append(f"{'#' * level} {title}\n\n" + "\n\n".join(paragraphs))
             characters += sum(len(text) for text in paragraphs)
-        return "\n\n".join(blocks), characters, dict(_OWN_COUNTERS), sections
+        return "\n\n".join(blocks), characters, dict(_OWN_COUNTERS), sections, backmatter
 
 
 # ------------------------------------------------------------------------ 图片
@@ -1332,12 +1374,16 @@ def _extract_body(html: str) -> tuple[str | None, dict[str, object]]:
 
     sections, counters = "", dict[str, int]()
     found_sections: list[tuple[str, int, list[str]]] = []
+    backmatter: list[str] = []
     try:
-        sections, _section_chars, counters, found_sections = _section_markdown(html)
+        sections, _section_chars, counters, found_sections, backmatter = _section_markdown(html)
     except Exception as error:
         info["sections_error"] = f"{type(error).__name__}: {error}"
     info["bytes_sections"] = len(sections.encode("utf-8"))
     info["sections_found"] = found_sections
+    # Side-channel out of `_extract_body`: `convert` pops it before meta.json is written,
+    # so these paragraphs land in references.csv only, never in the metadata.
+    info["backmatter_paragraphs"] = backmatter
     info.update(counters)
 
     body = _cut_tail(_dedupe_blocks(_merge_markdown(sections, main_body)))
@@ -1579,6 +1625,40 @@ def _write_links(entries: list[dict[str, str]], out: Path) -> Path:
     destination = out / "links.csv"
     with destination.open("w", encoding="utf-8-sig", newline="") as handle:
         writer = csv.DictWriter(handle, fieldnames=["n", "text", "url"])
+        writer.writeheader()
+        writer.writerows(entries)
+    return destination
+
+
+_REFERENCE_NUMBER = re.compile(r"^(\d{1,4})[.、）\]]\s*(.*)$")
+
+
+def _reference_entries(paragraphs: list[str]) -> list[dict[str, str]]:
+    """Numbered bibliography items from the backmatter the body cut off.
+
+    A page that prints its items as "1. …" (or CNKI's "1、…") gives one row per item; a page
+    whose numbers are CSS-generated gives no numbered line at all, and the non-empty lines
+    are the honest fallback, numbered continuously so the CSV stays greppable.
+    """
+
+    numbered: list[dict[str, str]] = []
+    for paragraph in paragraphs:
+        for line in paragraph.split("\n"):
+            match = _REFERENCE_NUMBER.match(line.strip())
+            if match and match.group(2).strip():
+                numbered.append({"n": match.group(1), "text": match.group(2).strip()})
+    if numbered:
+        return numbered
+    plain = [" ".join(block.split()) for block in paragraphs if block.strip()]
+    return [{"n": str(index), "text": text} for index, text in enumerate(plain, start=1)]
+
+
+def _write_references(entries: list[dict[str, str]], out: Path) -> Path:
+    """`references.csv`: n, text — the bibliography an agent opens only when it needs one."""
+
+    destination = out / "references.csv"
+    with destination.open("w", encoding="utf-8-sig", newline="") as handle:
+        writer = csv.DictWriter(handle, fieldnames=["n", "text"])
         writer.writeheader()
         writer.writerows(entries)
     return destination
@@ -2167,6 +2247,8 @@ def convert(
     # that outlived its input must say so instead of looking complete (audit 2026-11-26, R31-04).
     capture_sha256 = hashlib.sha256(source.read_bytes()).hexdigest()
     body, info = _extract_body(html)
+    # Not metadata: the popped paragraphs belong in references.csv, never in meta.json.
+    backmatter = cast(list[str], info.pop("backmatter_paragraphs", []))
     out.mkdir(parents=True, exist_ok=True)
     # One capture per article. When the caller converts the capture that already lives in
     # `pages/<slug>/page.mhtml` into `pages/<slug>/md/`, copying it next to the Markdown
@@ -2176,6 +2258,7 @@ def convert(
         shutil.copy2(source, out / ("page.mhtml" if form == "mhtml" else "page.html"))
 
     markdown = ""
+    references: list[dict[str, str]] = []
     if body:
         # One source for images, never two: when the read captured figures through CDP, those are
         # the images (the MHTML parts are the same bytes the browser already downloaded, and mixing
@@ -2196,9 +2279,12 @@ def convert(
         info["links"] = len(links)
         if links:
             _write_links(links, out)
+        references = _reference_entries(backmatter)
         info["figures_fetched"] = _count_fetched(source)
         info["images_copied"] = copied
         info["images_missing"] = missing
+    info["references"] = len(references)
+    info["references_csv"] = str(_write_references(references, out)) if references else ""
     title = info.get("title") or source.stem
     header = f"# {title}\n\n"
     facts = [
@@ -2237,6 +2323,12 @@ def convert(
             "请重新转换一次。"
         )
     meta["warnings"] = _warnings(meta)
+    # Delimiters that cannot pair off: one unbalanced display formula flips the pairing of
+    # every formula after it and swallows prose (2026-12-06, D3b). `math_failed` keeps its
+    # own meaning — this is a different defect, and the warning names the document to re-check.
+    dollars = markdown.count("$")
+    if dollars % 2:
+        cast(list[str], meta["warnings"]).append(f"math delimiters unbalanced ({dollars} odd)")
     # How much of the capture actually reached the Markdown. A conversion can succeed, save a
     # file and still carry almost none of the article — ACS's 3,600 words became 44 bytes of
     # body while the answer said `ok` (retest 2026-11-26, 新发现二). State the coverage so a
