@@ -199,7 +199,7 @@
     },
     {
       "name": "wos_fetch",
-      "description": "Fetch a Web of Science batch into the local library. Fetch only.\n\n`query` is a WoS expression (`TS=(...) AND PY=(2024-2026)`); `year_from`/`year_to` are\nshorthand appended as `PY=(...)`. `order` asks the site to sort before reading, which\nonly the paged path can do — the answer reports `order_applied` / `order_source`.\n\nHow much is read, and whether the export file or the paged list is used, come from the\nsettings (ADR 0037). The whole batch is stored under `state/batches/` so\n`records_select` can filter it later at no cost.",
+      "description": "Fetch a Web of Science batch into the local library. Fetch only.\n\n`query` is a WoS expression (`TS=(...) AND PY=(2024-2026)`); `year_from`/`year_to` are\nshorthand appended as `PY=(...)`. `order` asks the site to sort before reading: both paths\nhonour it (export clicks the sort then exports; capture sorts the live list), and the answer\nreports `order_applied` with `order_source` = `site-export` | `site-capture`.\n\n`total` is null in export mode — the exported file carries no result count. Use the capture\npath, or narrow the query and filter locally, when the hit count matters.\n\nHow much is read, and whether the export file or the paged list is used, come from the\nsettings (ADR 0037). The whole batch is stored under `state/batches/` so\n`records_select` can filter it later at no cost.",
       "inputSchema": {
         "properties": {
           "query": {
