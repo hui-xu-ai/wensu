@@ -107,3 +107,28 @@ def test_an_odd_dollar_count_is_warned_about(tmp_path: Path) -> None:
     meta = page2md.convert(source, tmp_path / "out")
 
     assert any("unbalanced" in str(warning) for warning in meta["warnings"]), meta["warnings"]
+
+
+def test_input_changed_warning_lands_in_a_warnings_key_that_exists(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """遗留 #15: 想报告"输入在转换期间被替换"，旧代码却在 `meta["warnings"]` 首次赋值前
+    append——报告的触发条件本身先抛 KeyError。append 必须发生在赋值之后。"""
+
+    counter = {"n": 0}
+
+    class Alternating:
+        def __init__(self, tag: int) -> None:
+            self._tag = tag
+
+        def hexdigest(self) -> str:
+            return f"fake-{self._tag}"
+
+    def flipping(_: bytes) -> Alternating:
+        counter["n"] += 1
+        return Alternating(counter["n"])
+
+    monkeypatch.setattr(page2md.hashlib, "sha256", flipping)
+    meta = page2md.convert(FIXTURE, tmp_path / "out")
+
+    assert any("输入文件被替换" in str(warning) for warning in meta["warnings"]), meta["warnings"]

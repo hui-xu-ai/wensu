@@ -2317,12 +2317,15 @@ def convert(
     # while it was being read, so the Markdown may mix two versions of the page.
     input_changed = hashlib.sha256(source.read_bytes()).hexdigest() != capture_sha256
     meta["input_changed"] = input_changed
+    meta["warnings"] = _warnings(meta)
     if input_changed:
+        # After the assignment, not before it: the old order appended into a key that did
+        # not exist yet, so the very condition this reports raised KeyError instead of
+        # warning (2026-12-06 acceptance follow-up, leftover #15).
         cast(list[str], meta["warnings"]).append(
             "转换期间输入文件被替换（同一次读取被新的捕获覆盖），Markdown 可能混合两个版本；"
             "请重新转换一次。"
         )
-    meta["warnings"] = _warnings(meta)
     # Delimiters that cannot pair off: one unbalanced display formula flips the pairing of
     # every formula after it and swallows prose (2026-12-06, D3b). `math_failed` keeps its
     # own meaning — this is a different defect, and the warning names the document to re-check.
