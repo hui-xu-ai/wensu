@@ -12,6 +12,7 @@ import json
 import urllib.error
 import urllib.request
 from pathlib import Path
+from typing import Any
 
 import pytest
 
@@ -168,6 +169,65 @@ def test_library_lists_one_record_per_doi_folder(server: ui.UiServer) -> None:
     assert [record["doi"] for record in records] == ["10.1234/demo.2026.001"]
     assert records[0]["title"] == "Demo paper"
     assert records[0]["hasMd"] is True
+
+
+def _denied_library(home: Path | None = None) -> list[dict[str, Any]]:
+    """Stand in for `pages/` under a deny-read ACL: every listing raises (G5)."""
+
+    raise PermissionError(f"simulated ACL denial on {home}")
+
+
+def test_an_unreadable_library_renders_a_notice_page(
+    server: ui.UiServer, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """G5: a denied `pages/` must not reset the connection; the tab becomes a notice."""
+
+    monkeypatch.setattr(ui, "library_records", _denied_library)
+    status, body = _request(server, "/?tab=clean")
+    assert status == 200
+    assert "无法读取本地库".encode() in body
+
+
+def test_every_library_tab_degrades_to_the_same_notice(
+    server: ui.UiServer, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(ui, "library_records", _denied_library)
+    for tab in ("clean", "library", "overview"):
+        status, body = _request(server, f"/?tab={tab}")
+        assert status == 200
+        assert "无法读取本地库".encode() in body
+
+
+def test_the_library_api_reports_a_json_error_instead_of_a_reset(
+    server: ui.UiServer, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(ui, "library_records", _denied_library)
+    status, body = _request(server, "/api/library")
+    assert status == 500
+    payload = json.loads(body)
+    assert payload["ok"] is False
+    assert "could not read library" in payload["reason"]
+
+
+def test_the_status_api_reports_a_json_error_instead_of_a_reset(
+    server: ui.UiServer, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(ui, "library_records", _denied_library)
+    status, body = _request(server, "/api/status")
+    assert status == 500
+    assert json.loads(body)["ok"] is False
+
+
+def test_a_document_that_cannot_be_read_shows_a_notice(
+    server: ui.UiServer, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def denied(path: Path, limit: int = 400_000) -> tuple[str, bool]:
+        raise PermissionError(f"simulated ACL denial on {path}")
+
+    monkeypatch.setattr(ui.markdown_mod, "read_markdown", denied)
+    status, body = _request(server, "/doc/10.1234_demo.2026.001")
+    assert status == 200
+    assert "无法读取文章".encode() in body
 
 
 def test_diagnostic_folders_are_hidden(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:

@@ -501,6 +501,22 @@ def _handler_class(home: Path | None, port_holder: dict[str, int]) -> type[BaseH
         def _html(self, markup: str) -> None:
             self._send(HTTPStatus.OK, markup.encode("utf-8"), "text/html; charset=utf-8")
 
+        def _unreadable_notice(self, error: OSError) -> None:
+            """A page, not a crash, when the library cannot be read (acceptance G5).
+
+            A denied `pages/` root made `library_records` kill the request thread, and the
+            reset connection was the only symptom the browser saw. Listing the library is
+            the one thing every tab does, so the failure gets one page of its own.
+            """
+
+            self._html(
+                render.render_notice(
+                    "无法读取本地库",
+                    f"列出文献时失败：{error}",
+                    "检查本地库目录的读取权限；安全软件的文档防护也会造成 WinError 5。",
+                )
+            )
+
         def _render(
             self,
             tab: str,
@@ -514,7 +530,11 @@ def _handler_class(home: Path | None, port_holder: dict[str, int]) -> type[BaseH
             confirm_items: Sequence[Mapping[str, Any]] = (),
         ) -> None:
             if tab == "library":
-                records = library_records(base)
+                try:
+                    records = library_records(base)
+                except OSError as error:
+                    self._unreadable_notice(error)
+                    return
                 if query:
                     needle = query.casefold()
                     records = [
@@ -566,9 +586,14 @@ def _handler_class(home: Path | None, port_holder: dict[str, int]) -> type[BaseH
                 self._html(render.render_capture(values, loaded.warnings, tab, saved))
                 return
             if tab == "clean":
+                try:
+                    records = library_records(base)
+                except OSError as error:
+                    self._unreadable_notice(error)
+                    return
                 self._html(
                     render.render_clean(
-                        library_records(base),
+                        records,
                         _selection(),
                         tab,
                         message,
@@ -579,7 +604,12 @@ def _handler_class(home: Path | None, port_holder: dict[str, int]) -> type[BaseH
                     )
                 )
                 return
-            self._html(render.render_overview(status_payload(base), "overview"))
+            try:
+                payload = status_payload(base)
+            except OSError as error:
+                self._unreadable_notice(error)
+                return
+            self._html(render.render_overview(payload, "overview"))
 
         # -- routes ---------------------------------------------------
         def do_GET(self) -> None:
@@ -602,10 +632,21 @@ def _handler_class(home: Path | None, port_holder: dict[str, int]) -> type[BaseH
             if not self._same_origin():
                 return
             if path == "/api/status":
-                self._json(HTTPStatus.OK, status_payload(base))
+                try:
+                    payload = status_payload(base)
+                except OSError as error:
+                    self._error(HTTPStatus.INTERNAL_SERVER_ERROR, f"could not read status: {error}")
+                    return
+                self._json(HTTPStatus.OK, payload)
                 return
             if path == "/api/library":
-                records = library_records(base)
+                try:
+                    records = library_records(base)
+                except OSError as error:
+                    self._error(
+                        HTTPStatus.INTERNAL_SERVER_ERROR, f"could not read library: {error}"
+                    )
+                    return
                 self._json(
                     HTTPStatus.OK,
                     {
@@ -692,12 +733,23 @@ def _handler_class(home: Path | None, port_holder: dict[str, int]) -> type[BaseH
                     )
                 )
                 return
-            text, truncated = markdown_mod.read_markdown(markdown_file)
+            try:
+                text, truncated = markdown_mod.read_markdown(markdown_file)
+            except OSError as error:
+                # The is_dir/is_file checks above swallow a denial on the folder itself;
+                # opening the file does not, so a guarded page.md still reaches here.
+                self._html(
+                    render.render_notice("无法读取文章", f"读取这篇的 Markdown 失败：{error}")
+                )
+                return
             title = slug
-            for record in library_records(base):
-                if record.get("slug") == slug and record.get("title"):
-                    title = str(record["title"])
-                    break
+            try:
+                for record in library_records(base):
+                    if record.get("slug") == slug and record.get("title"):
+                        title = str(record["title"])
+                        break
+            except OSError:
+                pass  # the article still reads fine with the slug standing in as title
             markup = markdown_mod.to_html(text)
             # Figures live in `md/assets/`, beside the Markdown: point them at the asset
             # route so the page shows the image instead of a broken icon.
@@ -714,6 +766,7 @@ def _handler_class(home: Path | None, port_holder: dict[str, int]) -> type[BaseH
                     str(markdown_file),
                     truncated,
                     (folder / "page.mhtml").is_file(),
+                    str(folder),
                 )
             )
 

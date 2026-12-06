@@ -233,14 +233,34 @@ def render_library(
             if has_md
             else '<span class="sub">无 md</span>'
         )
-        # Opening folders and MHTML through the OS never worked from the service process
-        # (no desktop session), so those buttons are gone; the snapshot works because the
-        # server unpacks the capture and serves it as a normal page.
+        # Acceptance gap G3a/P6: the /do/open-* routes in server.py worked, but no page
+        # ever posted to them, so opening a file meant copying the path by hand. These
+        # plain forms wire each row back to those routes, gated on the same flags as
+        # 阅读/快照: a missing file offers nothing to click, not a button that always fails.
         mhtml = (
             f'<a class="inline" href="/doc/{quote(slug, safe="")}/snapshot" target="_blank">'
             f'<button type="button">快照</button></a>'
             if record.get("hasMhtml")
             else ""
+        )
+        open_md = (
+            f'<form class="inline" method="post" action="/do/open-md">'
+            f'<input type="hidden" name="slug" value="{slug}">'
+            f"<button>打开 md</button></form>"
+            if has_md
+            else ""
+        )
+        open_mhtml = (
+            f'<form class="inline" method="post" action="/do/open-mhtml">'
+            f'<input type="hidden" name="slug" value="{slug}">'
+            f"<button>打开 mhtml</button></form>"
+            if record.get("hasMhtml")
+            else ""
+        )
+        open_folder = (
+            f'<form class="inline" method="post" action="/do/open-folder">'
+            f'<input type="hidden" name="path" value="{escape(str(record.get("path") or ""))}">'
+            f"<button>打开文件夹</button></form>"
         )
         rows.append(
             f"<tr><td><code>{doi}</code></td><td>{title}</td>"
@@ -249,7 +269,7 @@ def render_library(
             f'<td class="num">{human_bytes(int(record.get("bytes") or 0))}</td>'
             f'<td class="num">{record.get("figures")}</td>'
             f"<td>{escape(str(record.get('capturedAt') or '')[:16].replace('T', ' '))}</td>"
-            f"<td>{read} {mhtml}</td></tr>"
+            f"<td>{read} {open_md} {mhtml} {open_mhtml} {open_folder}</td></tr>"
         )
     head = [
         "<h2>本地库</h2>",
@@ -302,6 +322,15 @@ def render_tools(
         else ""
     )
     warn = f'<p class="hint bad">{escape("；".join(warnings))}</p>' if warnings else ""
+    # A second, non-nested form posts the recommended set straight back to /do/tools:
+    # one click instead of re-ticking the checkboxes by hand (acceptance gap P6).
+    restore = (
+        '<form method="post" action="/do/tools">'
+        + "".join(
+            f'<input type="hidden" name="tools" value="{escape(name)}">' for name in recommended
+        )
+        + "<button>恢复推荐组合</button></form>"
+    )
     body = f"""<h2>工具</h2>
 <p class="hint">关闭的工具不再注册给 agent，因而不再计入每次请求的固定前缀；命令行不受影响。</p>
 {notice}{warn}
@@ -313,6 +342,7 @@ def render_tools(
 <button class="primary">保存</button>
 <span class="sub">推荐组合：{escape(", ".join(recommended))}</span>
 </div></form>
+{restore}
 <h3 style="margin:22px 0 4px; font-size:14px">内置技能（不是工具）</h3>
 <p class="hint">技能是文件：仅在 agent 判断需要时读入上下文，不产生常驻开销，因此不提供开关。
 工具则在每次请求中占用固定前缀，这也是上表列出 token 数的原因。</p>
@@ -518,16 +548,33 @@ def render_document(
     source: str,
     truncated: bool,
     has_mhtml: bool,
+    folder: str,
 ) -> str:
-    # Only actions proven to work without a desktop session are offered: the snapshot is
-    # rendered in the browser by this server (opening md/mhtml/folders through the OS was
-    # tested and did nothing, so those buttons are gone).
+    # Acceptance gap G3a/P6: the /do/open-* routes work, so the page posts to them with
+    # plain forms. `folder` is the resolved pages/<slug> path the caller already computed;
+    # 打开 md/文件夹 need no gate (the page renders only when the directory and
+    # md/page.md exist), 打开 mhtml is gated like the snapshot link above it.
     actions = []
     if has_mhtml:
         actions.append(
             f'<a class="inline" href="/doc/{quote(slug, safe="")}/snapshot" target="_blank">'
             f'<button type="button">看网页快照</button></a>'
         )
+        actions.append(
+            f'<form class="inline" method="post" action="/do/open-mhtml">'
+            f'<input type="hidden" name="slug" value="{escape(slug)}">'
+            f"<button>打开 mhtml</button></form>"
+        )
+    actions.append(
+        f'<form class="inline" method="post" action="/do/open-md">'
+        f'<input type="hidden" name="slug" value="{escape(slug)}">'
+        f"<button>打开 md</button></form>"
+    )
+    actions.append(
+        f'<form class="inline" method="post" action="/do/open-folder">'
+        f'<input type="hidden" name="path" value="{escape(folder)}">'
+        f"<button>打开文件夹</button></form>"
+    )
     note = '<p class="notice">内容较长，仅显示前 400,000 个字符。</p>' if truncated else ""
     body = f"""<h2>{escape(title)}</h2>
 <p class="hint">{escape(source)}</p>
