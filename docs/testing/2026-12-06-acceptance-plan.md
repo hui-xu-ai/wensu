@@ -67,7 +67,7 @@
 | R3 | `min_citations` | 低于阈值的被排除；缺 `citations` 的计入 `skipped_missing_field` |
 | R4 | `journal` 子串 | 只返回匹配该子串的记录 |
 | R5 | `fields` 裁剪 | 只返回指定字段 + `url` |
-| R6 | `sort="impact"` | 按影响因子降序；`filter_not_applicable` 说明哪些筛选在该渠道不适用 |
+| R6 | `sort="impact"` | 按影响因子降序；`filter_not_applicable` 说明哪些筛选在该渠道不适用（如 CNKI 的 `min_impact_factor`：报 `filter_not_applicable: ["min_impact_factor"]` 且**不排除**记录） |
 | R7 | 每次都核 `quota_charged: 0` | 0 |
 
 ## 6. 网页阅读（`page_read` / `page2md` / `snapshot`）
@@ -75,8 +75,8 @@
 | ID | 操作 | 期望 | 额度 |
 |---|---|---|---|
 | D1 | `page_read(doi="10.3390/s26041303")` | `full_text: true`；`paywall_hits: 0`；返回 `mhtml_path`；`quota_charged: 1` | 1 |
-| D2 | 对 D1 的 `mhtml_path` 调 `page2md` | `status ok`；`page_md` 文件存在且 > 20 KB；`warnings: []`；抽查上下标（`<sub>`）保留 | 0 |
-| D3 | 打开 `page.md` 抽查结构 | 标题/摘要/章节标题/参考文献都在；表格无错行 | 0 |
+| D2 | 对 D1 的 `mhtml_path` 调 `page2md` | `status ok`；`page_md` 文件存在且 > 20 KB；`warnings: []`；抽查上下标（`<sub>`）保留；正文 `$` 个数为**偶数**（奇数会在 warnings 里报 `math delimiters unbalanced`） | 0 |
+| D3 | 打开 `page.md` 抽查结构 | 标题/摘要/章节标题/表格都在，且表格续行**列对齐**（rowspan 续行不右移）；参考文献**不在** md 里而在同目录 `references.csv`（响应字段 `references_csv`/`references`；用户 2026-12-06 决定：AI 有需要时才读） | 0 |
 | D4 | 付费墙文章（任选一篇非 OA 的 Wiley/Elsevier） | 返回 `paywall` 类原因而非崩溃；**不重试、不换 IP** | ~1 |
 | D5 | `snapshot`（可选） | 保存当前标签页；非网页标签返回 `no_page` | 0–1 |
 
@@ -86,7 +86,7 @@
 |---|---|---|
 | G1 | 起页 `http://127.0.0.1:<port>/` | 概览显示版本、判定、写权限、额度 |
 | G2 | 设置页 | 检索方式（导出/直接抓取）、单批条数（100–500）、翻页页数（1–4）可存可读；保存后重启仍在 |
-| G3 | 本地库 | 列出 `state/batches/`、`pages/<DOI>/`；能打开 md/mhtml 与文件夹 |
+| G3 | 本地库 | 列出 `state/batches/`（抓取批次表，最新在前）与 `pages/<DOI>/`；每行能打开 md/mhtml，能打开文件夹 |
 | G4 | 工具页 | 11 个工具可逐个开关，保存后 `status` 反映 |
 | G5 | 清理 | 需同页确认 + 服务端校验 `confirm:"DELETE"`；写权限只读时给出明确提示而不是静默失败 |
 | G6 | 文案 | 写明"两种模式都返回摘要""导出最多等约两分半""影响因子来源按模式区分" |
