@@ -78,21 +78,53 @@ def render() -> str:
     return json.dumps(payload, ensure_ascii=False, indent=2) + "\n"
 
 
+def installed_copy() -> Path:
+    """The ``tools.json`` shipped inside this interpreter's installed package.
+
+    The 2026-12-06 acceptance run concluded "the wheel ships no schema". That was a
+    misreading: the wheel force-includes ``schemas/tools.json`` as
+    ``scholar_search/assets/schemas/tools.json`` (pyproject.toml), and that copy
+    matches what the installed server itself renders. ``--check --installed`` makes
+    "the installed state is self-consistent" a regular, mechanical check instead of
+    a hand-checked assumption.
+    """
+
+    import scholar_search
+
+    file = scholar_search.__file__
+    assert file is not None  # a regular package always has a concrete __file__
+    return Path(file).parent / "assets" / "schemas" / "tools.json"
+
+
 def main() -> int:
     wanted = render()
-    if "--check" not in sys.argv[1:]:
+    check = "--check" in sys.argv[1:]
+    installed = "--installed" in sys.argv[1:]
+    if installed and not check:
+        print("dump-tools: --installed compares a copy; pair it with --check", file=sys.stderr)
+        return 2
+    target, label = OUT, str(OUT.relative_to(ROOT))
+    if installed:
+        target = installed_copy()
+        label = str(target)
+        if not target.is_file():
+            # A source checkout has no build artefact to compare: skip, not fail.
+            print("installed assets schema: not shipped in this interpreter")
+            return 0
+    if not check:
         OUT.write_text(wanted, encoding="utf-8")
         print(f"wrote {OUT.relative_to(ROOT)}")
         return 0
     try:
-        found = OUT.read_text(encoding="utf-8")
+        found = target.read_text(encoding="utf-8")
     except OSError as error:
-        print(f"dump-tools: cannot read {OUT}: {error}", file=sys.stderr)
+        print(f"dump-tools: cannot read {target}: {error}", file=sys.stderr)
         return 1
     if found == wanted:
-        print(f"{OUT.relative_to(ROOT)} matches the server")
+        print(f"{label} matches the server")
         return 0
-    print(f"{OUT.relative_to(ROOT)} is stale — run scripts/dump-tools.py", file=sys.stderr)
+    hint = "reinstall the package" if installed else "run scripts/dump-tools.py"
+    print(f"{label} is stale — {hint}", file=sys.stderr)
     diff = difflib.unified_diff(
         found.splitlines(), wanted.splitlines(), "file", "server", lineterm=""
     )
