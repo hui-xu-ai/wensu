@@ -4,6 +4,17 @@ All notable changes to this project are documented here.
 Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 Versioning: [Semantic Versioning](https://semver.org/).
 
+## [0.19.14] - 2026-12-06
+
+### Changed — 抓取响应说明 	otal 与 etched 的口径差异
+
+	otal 是站点命中数（**未**按年份过滤），etched 是本地保留数。此前两者并列出现，读者会以为漏抓
+（实测 CNKI「钠离子电池 固态电解质」2024–2026：	otal 174 / etched 84，实为年份过滤与批次上限）。
+
+响应 meta 现在带 iltered_out（沿用契约里已有的 SearchPage.dropped_year），并在 
+ext 里写清
+"站点命中 N 条，本地按年份保留 M 条（筛除 K 条）"。
+
 ## [0.19.13] - 2026-12-05
 
 ### Fixed — Linux 上的类型检查：`ctypes.windll` 只在 Windows 存在

@@ -1038,12 +1038,17 @@ def build_server(service: ScholarService) -> FastMCP:
         records = [record.to_dict() for record in page.records]
         abstracts = sum(1 for record in records if (record.get("abstract") or "").strip())
         mode = str(limits["mode"]) if channel == "webofscience" else "capture"
+        # 	otal is the site's own hit count *before* our year filter; etched is what we
+        # kept. Without this the two numbers read as "we dropped records silently".
+        filtered_out = page.dropped_year
         meta = {
             "channel": channel,
             "mode": mode,
             "fetched": len(records),
             "total": page.total,
             "total_source": "site" if page.total is not None else "unknown",
+            "filtered_out": filtered_out,
+            # 站点 	otal 未按年份过滤；dropped_year 是本地筛掉的条数（契约里本来就有）。
             "impact_source": "jcr" if mode == "export" and channel == "webofscience" else "site",
             "abstracts_present": f"{abstracts}/{len(records)}",
             "query": query,
@@ -1063,7 +1068,15 @@ def build_server(service: ScholarService) -> FastMCP:
                 max(0, before - after) if before is not None and after is not None else 0
             ),
             "quota_remaining": after,
-            "next": "用 records_select(batch=…) 在本地筛选，不再消耗额度。",
+            "next": (
+                "用 records_select(batch=…) 在本地筛选，不再消耗额度。"
+                + (
+                    f" 站点命中 {page.total} 条，本地按年份保留 {len(records)} 条"
+                    f"（筛除 {filtered_out} 条）。"
+                    if filtered_out
+                    else ""
+                )
+            ),
         }
 
     @mcp.tool()
