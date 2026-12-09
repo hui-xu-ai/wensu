@@ -4,6 +4,14 @@ All notable changes to this project are documented here.
 Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 Versioning: [Semantic Versioning](https://semver.org/).
 
+## [0.19.19] - 2026-12-09
+
+### Changed — 重抓上限 4 → 6 次
+
+同一个 ScienceDirect 文章页（`10.1016/j.jmapro.2022.07.035`）有时先给 1,015 词的预览、几秒后才换成
+19,997 词的全文；4 次采样（约 10 s）偶尔刚好停在预览上。提到 6 次后两次连测都拿到全文
+（5,034 / 19,997 词）。抓取仍是 0 额度，代价只是墙钟时间。
+
 ## [0.19.18] - 2026-12-09
 
 ### Fixed — 读页用的标签页不绘制时只抓到外壳（Mary Ann Liebert / `sage.cnpereading.com`）

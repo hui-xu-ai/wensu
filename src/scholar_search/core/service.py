@@ -74,7 +74,7 @@ _SECOND_LOOK_MS = 2_500
 # How many extra looks a read takes when the page has no body yet. Each one is a capture the
 # browser already has the bytes for (0 quota, ~100 ms measured); the wall clock is what the
 # bound protects: 4 × 1.5 s sits inside the 15 s a single read may take.
-_CAPTURE_ATTEMPTS = 4
+_CAPTURE_ATTEMPTS = 6
 
 
 def _classify_saved(saved: dict[str, Any], *, url: str = "") -> dict[str, Any]:
