@@ -4,6 +4,20 @@ All notable changes to this project are documented here.
 Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 Versioning: [Semantic Versioning](https://semver.org/).
 
+## [0.19.18] - 2026-12-09
+
+### Fixed — 读页用的标签页不绘制时只抓到外壳（Mary Ann Liebert / `sage.cnpereading.com`）
+
+同一个 URL 在读者自己的标签页里是 9.4 MB 全文，在 `page_read` 自己那个标签页里却只有 604 KB 的
+页面框架；等 10 秒、强制刷新、把读者那个标签页切前台都不改变。根因是**浏览器不会为“不绘制”的标签页
+执行正文渲染**，而 `pageCapture` 抓的是此刻的 DOM。
+
+- `snapshot` 新增 `activate` 参数（布尔，只由内核传）：重抓之前先把窗口与标签页切到前台。做法与
+  `walkForFigures`（ADR 0026 为懒加载图片做过的同一件事）一致；**首次抓取不激活**，成功的读取不抢焦点。
+- 真机（强制刷新，各 1 额度）四篇全部 `full_text: true`：`10.1016/j.jmapro.2022.07.035` 17,970 词 /
+  `10.1016/j.progpolymsci.2020.101233` 7,436 词 / `10.1089/soro.2019.0115` 7,040 词 /
+  `10.1089/soro.2018.0136` 13,645 词。
+
 ## [0.19.17] - 2026-12-09
 
 ### Fixed — 客户端渲染的文章只抓到外壳（4 个 DOI 实测由失败转成功）
