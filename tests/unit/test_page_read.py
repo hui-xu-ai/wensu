@@ -31,14 +31,14 @@ from support import FakeChannel, StubRegistry, make_manifest
 
 @pytest.fixture(autouse=True)
 def _two_looks(monkeypatch: pytest.MonkeyPatch) -> None:
-    """Pin the re-capture count: these fixtures script at most two extra looks.
+    """Pin the re-capture schedule: these fixtures script at most two extra looks.
 
-    The value itself is exercised by `test_capture_retry.py`; here it only has to match what a
-    scripted adapter can serve, so a change to the sampling budget does not have to be replayed
-    into a dozen hand-written fixtures.
+    The schedule itself is exercised by `test_capture_retry.py`; here it only has to match what
+    a scripted adapter can serve, so a change to the sampling budget does not have to be
+    replayed into a dozen hand-written fixtures.
     """
 
-    monkeypatch.setattr(service_module, "_CAPTURE_ATTEMPTS", 2)
+    monkeypatch.setattr(service_module, "_RECAPTURE_WAITS_MS", (1_500, 1_500))
 
 
 ARTICLE_HTML = """<!DOCTYPE html><html><body>
