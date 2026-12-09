@@ -773,14 +773,25 @@ def test_next_does_not_blame_the_readers_permissions() -> None:
     2026-11-26 report: a site that only offers a PDF, and a page that simply has no HTML body,
     were both reported as "no institutional access". The advice must say *not read*, and name
     the routes that actually exist.
+
+    2026-12-09 report: the `pdf_only` branch went further and advised `Use pdf_url` — which
+    reads as an instruction to download the file, the one thing this project does not do
+    (AGENTS.md §1). That branch now states the rule and leaves the file to the reader; the other
+    two reasons no longer mention `pdf_url`, because those pages carry no PDF link at all.
     """
 
-    for reason in ("paywall", "abstract_only", "pdf_only"):
+    for reason in ("paywall", "abstract_only"):
         hint = _page_next({"status": "no_html", "reason": reason})
         assert "sign in" not in hint.lower(), hint
         assert "no access" in hint, hint  # named only as the thing this is not
-        assert "pdf_url" in hint, hint
         assert len(hint) <= 300, hint
+
+    pdf_hint = _page_next({"status": "no_html", "reason": "pdf_only"})
+    assert "sign in" not in pdf_hint.lower(), pdf_hint
+    assert "does not download PDFs" in pdf_hint, pdf_hint  # the rule, stated as a rule
+    assert "pdf_url" in pdf_hint, pdf_hint  # the file the reader may open themselves
+    assert len(pdf_hint) <= 300, pdf_hint
+
     assert "page2md" in _page_next({"status": "ok", "reason": ""})
 
 

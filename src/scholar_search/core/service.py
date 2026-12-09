@@ -133,11 +133,20 @@ def _page_next(probe: dict[str, Any]) -> str:
             "nothing was kept and only the navigation is charged (1 unit). Check the identifier "
             "itself — a mistyped or not-yet-indexed DOI lands here; signing in will not change it."
         )
-    if status == "no_html" and reason in {"paywall", "abstract_only", "pdf_only"}:
+    if status == "no_html" and reason == "pdf_only":
+        # Deliberately no "use `pdf_url`" advice: fetching that file is the one thing this
+        # project does not do (AGENTS.md §1 — no PDF download, no PDF endpoint). The article
+        # is readable, just not by us, so the caller is told what to do instead of what we
+        # will not do.
+        return (
+            "this page offers the article only as a PDF, and wensu does not download PDFs "
+            "(read-only by design). Open `pdf_url` yourself and read it there."
+        )
+    if status == "no_html" and reason in {"paywall", "abstract_only"}:
         return (
             "no full text on this page, which is not the same as no access: the site may want a "
-            "subscription, may publish only a PDF, or may not serve the article as HTML. Use "
-            "`pdf_url` when it is present, or read it from another source."
+            "subscription, or may publish only an abstract for this article. Try another source, "
+            "or open the publisher page yourself and use `snapshot` + `page2md`."
         )
     return "no full text on the page: offer the PDF route instead"
 

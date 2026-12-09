@@ -62,6 +62,18 @@ PUBLISHERS: tuple[Publisher, ...] = (
     Publisher("aps", ("journals.aps.org",), ("10.1103",)),
     Publisher("aip", ("pubs.aip.org",), ("10.1063",)),
     Publisher("karger", ("karger.com",), ("10.1159",)),
+    # Mary Ann Liebert (Soft Robotics, Tissue Engineering, …). Missing from the original list,
+    # so `10.1089` articles were answered `unsupported_site` before any navigation — a whole
+    # journal's field unreadable for a reason that had nothing to do with access
+    # (2026-12-09 report B: two Soft Robotics DOIs, `stage: navigate`, `url: ""`).
+    #
+    # `sage.cnpereading.com` is here because the landing host is not always the publisher's own:
+    # on a mainland connection `doi.org/10.1089/soro.2019.0115` resolves to that platform, which
+    # serves these articles under an institutional licence. The page spec's domains come from
+    # `hosts()` (service.py `_publisher_spec`), so a landing host missing from this tuple is
+    # refused by the extension *after* the navigation has already happened — `policy.domain`,
+    # no capture (same 2026-12-09 run, second attempt).
+    Publisher("liebert", ("liebertpub.com", "sage.cnpereading.com"), ("10.1089",)),
     # 《物理化学学报》 (Acta Physico-Chimica Sinica), PKU Press. The host is the one printed in the
     # journal's own PDFs; a DOI that resolves through the society's platform
     # (`ccspublishing.org.cn`) is a separate decision, because that domain hosts several journals
