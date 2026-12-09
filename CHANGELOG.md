@@ -4,6 +4,25 @@ All notable changes to this project are documented here.
 Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 Versioning: [Semantic Versioning](https://semver.org/).
 
+## [0.19.20] - 2026-12-09
+
+### Changed — 读页不再“立即抓”，也不再“两次不变就放弃”
+
+两处判断都被真机证据否掉了：
+
+- **立即抓没有参考价值**：`observe` 判定（`status: complete` + 标题稳定）之后，客户端渲染的正文往往
+  还没进 DOM。现在**首抓前补足 2.5 秒**，首份抓取就不再是框架。
+- **“连续两次体积不变”不能证明页面到底了**：同一个 ScienceDirect 页面在第 2 次采样时还是 1,015 词
+  的预览，几秒后同 URL 是 19,997 词。现在按**递增间隔重抓**（4 s、6 s），最多 3 份，覆盖约 12.5 秒；
+  抓取 0 额度，且不发任何额外请求（`pageCapture` 只序列化本地已渲染的内容）。
+
+配套：
+- `sleep` 动作受 `MAX_SLEEP_MS = 3 s` 约束，长等待拆成多个合法 sleep，不改策略上限；
+- `pages/.probe/` 暂存的清扫 TTL 从 1 小时降到 5 分钟（异常中断留下的那份不该躺一小时）。
+
+真机（强制刷新，各 1 额度）：`10.1089/soro.2019.0115` 7,025 词 / 10.3 s、
+`10.1016/j.jmapro.2022.07.035` 19,997 词 / 9.5 s、`10.1016/j.progpolymsci.2020.101233` 7,641 词 / 7.6 s。
+
 ## [0.19.19] - 2026-12-09
 
 ### Changed — 重抓上限 4 → 6 次
