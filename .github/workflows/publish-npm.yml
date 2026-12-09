@@ -41,11 +41,30 @@ jobs:
             exit 1
           fi
 
+      # The bundle is normally published from the developer machine (`pnpm publish`, see
+      # docs/publishing.md §2), and the tag only records the version. So a run for a version
+      # that already exists is success, not failure: reporting it red trained everyone to
+      # ignore this workflow (2026-12-09, three red runs for versions that were on the
+      # registry all along). Only a version that is *missing* after both auth paths fail is a
+      # real failure.
+      - name: Skip when the version is already on the registry
+        id: exists
+        run: |
+          name="$(npm pkg get name | tr -d '"')"
+          version="$(npm pkg get version | tr -d '"')"
+          if npm view "${name}@${version}" version >/dev/null 2>&1; then
+            echo "already=true" >> "$GITHUB_OUTPUT"
+            echo "::notice::${name}@${version} is already published — nothing to do."
+          else
+            echo "already=false" >> "$GITHUB_OUTPUT"
+          fi
+
       # Two authentication paths, one of which must be configured on the package:
       #   1. a repository secret NPM_TOKEN (classic or granular token), or
       #   2. a Trusted Publisher for hui-xu-ai/wensu + this workflow file (OIDC, no secret).
       - name: Detect npm credentials
         id: auth
+        if: steps.exists.outputs.already != 'true'
         env:
           NPM_TOKEN: ${{ secrets.NPM_TOKEN }}
         run: |
@@ -56,11 +75,11 @@ jobs:
           fi
 
       - name: Publish with npm token
-        if: steps.auth.outputs.present == 'true'
+        if: steps.exists.outputs.already != 'true' && steps.auth.outputs.present == 'true'
         run: npm publish --access public --provenance
         env:
           NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
 
       - name: Publish with OIDC trusted publisher
-        if: steps.auth.outputs.present != 'true'
+        if: steps.exists.outputs.already != 'true' && steps.auth.outputs.present != 'true'
         run: npm publish --access public --provenance
