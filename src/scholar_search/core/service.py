@@ -2120,7 +2120,6 @@ class ScholarService:
             # (2026-12-09, `10.1089/soro.2019.0115`: shell 617 KB, article 9.4 MB).
             attempts = 0
             seen_bytes = int(saved.get("bytes") or 0)
-            flat = 0
             while (
                 attempts < _CAPTURE_ATTEMPTS
                 and saved.get("status") != "blocked"
@@ -2157,17 +2156,14 @@ class ScholarService:
                     continue
                 with suppress(OSError):
                     Path(str(retry.get("path") or "")).unlink()
-                # No better body: how long to keep looking is decided by whether the page is
-                # still growing. A cold reload of a heavy article can take 4–6 s to paint, so a
-                # single unchanged take proves nothing — two in a row do (measured 2026-12-09:
-                # with one strike allowed, a forced refresh kept the 604 KB shell).
+                # The page is *always* the article: when we only have the frame, the frame has
+                # simply not been replaced yet. So an unchanged take is not proof of anything —
+                # two in a row are not either (2026-12-09: a ScienceDirect article gave 1,015
+                # words and stopped after two identical takes, while the same URL reads 19,997
+                # words a few seconds later). Keep sampling with a per-attempt wait until the
+                # body appears or the attempts run out; captures are free.
                 if retry_bytes > seen_bytes:
                     seen_bytes = retry_bytes
-                    flat = 0
-                else:
-                    flat += 1
-                    if flat >= 2:
-                        break
             readable = Path(str(saved.get("path") or ""))
             if saved.get("status") == "blocked" or probe.get("status") == "blocked":
                 # The site asked for a person (extension-level challenge or the probe's own

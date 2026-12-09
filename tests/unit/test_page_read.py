@@ -11,6 +11,7 @@ from pathlib import Path
 import pytest
 
 from scholar_search.adapters.fixture import FixtureAdapter
+from scholar_search.core import service as service_module
 from scholar_search.core.cache import Cache
 from scholar_search.core.contracts import Action
 from scholar_search.core.pageprobe import classify_mhtml
@@ -26,6 +27,19 @@ from scholar_search.core.publishers import (
 from scholar_search.core.risk import RiskGuard
 from scholar_search.core.service import ScholarService, _page_full_text, _page_next
 from support import FakeChannel, StubRegistry, make_manifest
+
+
+@pytest.fixture(autouse=True)
+def _two_looks(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Pin the re-capture count: these fixtures script at most two extra looks.
+
+    The value itself is exercised by `test_capture_retry.py`; here it only has to match what a
+    scripted adapter can serve, so a change to the sampling budget does not have to be replayed
+    into a dozen hand-written fixtures.
+    """
+
+    monkeypatch.setattr(service_module, "_CAPTURE_ATTEMPTS", 2)
+
 
 ARTICLE_HTML = """<!DOCTYPE html><html><body>
 <h1>A paper</h1>
@@ -96,7 +110,9 @@ def write_mhtml(path: Path, html: str) -> Path:
     return path
 
 
-def test_view_full_follows_the_pages_own_fulltext_url(tmp_path: Path) -> None:
+def test_view_full_follows_the_pages_own_fulltext_url(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     """A landing page that shows only the abstract often names the view that has the body.
 
     ACS lands on `/jacsat/article/…` with the Abstract tab active and injects the article only in
@@ -165,6 +181,7 @@ def test_view_full_follows_the_pages_own_fulltext_url(tmp_path: Path) -> None:
 
 def test_the_default_view_navigates_once_even_when_the_page_names_a_fulltext_url(
     tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """Opt-in, because the second look costs a navigation."""
 
@@ -275,7 +292,9 @@ def test_a_capture_that_names_another_doi_is_not_this_articles_answer(tmp_path: 
     assert not list(tmp_path.rglob("page.mhtml")), "another article's bytes must not be kept"
 
 
-def test_a_fulltext_follow_up_that_hits_a_wall_is_reported_as_a_wall(tmp_path: Path) -> None:
+def test_a_fulltext_follow_up_that_hits_a_wall_is_reported_as_a_wall(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     """A refused follow-up used to be folded into "no benefit" (audit F07).
 
     Then the answer said `no_html` while the shared ledger had paid for another navigation and
@@ -342,6 +361,7 @@ def test_a_fulltext_follow_up_that_hits_a_wall_is_reported_as_a_wall(tmp_path: P
 
 def test_a_fulltext_follow_up_whose_snapshot_is_a_wall_is_reported_as_a_wall(
     tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """The planner's exception was handled; the snapshot's own verdict was not (retest §3).
 
