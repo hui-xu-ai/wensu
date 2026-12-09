@@ -75,7 +75,9 @@ ALLOWED_KEYS: dict[str, frozenset[str]] = {
     "sleep": frozenset({"ms"}),
     # No parameters for a capture; `token`/`offset` read the bytes back in chunks, because
     # the browser's download manager blocks every `.mhtml` it writes (ADR 0018).
-    "snapshot": frozenset({"token", "offset", "tab", "tab_id", "mode", "observe_ms", "assets"}),
+    "snapshot": frozenset(
+        {"token", "offset", "tab", "tab_id", "mode", "observe_ms", "assets", "activate"}
+    ),
     # Waiting for a person: the markers to watch for and the two budgets. Nothing here makes a
     # request — the extension polls `tabs.get().title` (ADR 0027).
     "await_gate_clear": frozenset({"halt_titles", "halt_url_markers", "timeout_ms", "poll_ms"}),
@@ -182,6 +184,12 @@ def validate_params(verb: str, params: Any) -> str | None:
         if "offset" in params and not isinstance(params["offset"], int):
             return "policy.params"
         if "token" in params and not isinstance(params["token"], str):
+            return "policy.params"
+        # A capture of a tab the browser is not painting can come back as the page frame only:
+        # the kernel asks for `activate` when re-capturing, which brings the window and the tab
+        # forward (the same lever `walkForFigures` already uses). A non-boolean would silently
+        # mean "no activation", so it is refused rather than coerced.
+        if "activate" in params and not isinstance(params["activate"], bool):
             return "policy.params"
         if "mode" in params:
             # ADR 0031: `observe` reads tab metadata and produces **no bytes**; `capture` is the

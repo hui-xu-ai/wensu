@@ -70,7 +70,7 @@ _ARTICLE_SETTLE_MS = 1_200
 # ADR 0031: observation budgets. The first is how long tab metadata may be watched before the
 # capture happens anyway; the second keeps a single observation RPC well inside the host limit.
 _OBSERVE_RPC_MS = 8_000
-_SECOND_LOOK_MS = 1_500
+_SECOND_LOOK_MS = 2_500
 # How many extra looks a read takes when the page has no body yet. Each one is a capture the
 # browser already has the bytes for (0 quota, ~100 ms measured); the wall clock is what the
 # bound protects: 4 × 1.5 s sits inside the 15 s a single read may take.
@@ -2120,6 +2120,7 @@ class ScholarService:
             # (2026-12-09, `10.1089/soro.2019.0115`: shell 617 KB, article 9.4 MB).
             attempts = 0
             seen_bytes = int(saved.get("bytes") or 0)
+            flat = 0
             while (
                 attempts < _CAPTURE_ATTEMPTS
                 and saved.get("status") != "blocked"
@@ -2134,7 +2135,7 @@ class ScholarService:
                     ),
                     spec,
                 )
-                retry = self._snapshot_locked(tab="work")
+                retry = self._snapshot_locked(tab="work", activate=True)
                 retry_probe = _classify_saved(retry, url=final_url)
                 retry_bytes = int(retry.get("bytes") or 0)
                 if retry_probe.get("status") == "blocked":
@@ -2156,12 +2157,17 @@ class ScholarService:
                     continue
                 with suppress(OSError):
                     Path(str(retry.get("path") or "")).unlink()
-                # No better body and the bytes stopped growing: this page is not still painting,
-                # it simply has no article of its own (an abstract page, a landing page, a
-                # preprint stub). Waiting again would spend a second and change nothing.
-                if retry_bytes <= seen_bytes:
-                    break
-                seen_bytes = retry_bytes
+                # No better body: how long to keep looking is decided by whether the page is
+                # still growing. A cold reload of a heavy article can take 4–6 s to paint, so a
+                # single unchanged take proves nothing — two in a row do (measured 2026-12-09:
+                # with one strike allowed, a forced refresh kept the 604 KB shell).
+                if retry_bytes > seen_bytes:
+                    seen_bytes = retry_bytes
+                    flat = 0
+                else:
+                    flat += 1
+                    if flat >= 2:
+                        break
             readable = Path(str(saved.get("path") or ""))
             if saved.get("status") == "blocked" or probe.get("status") == "blocked":
                 # The site asked for a person (extension-level challenge or the probe's own
@@ -2970,7 +2976,12 @@ class ScholarService:
         }
 
     def _snapshot_locked(
-        self, *, tab: str = "active", tab_id: int | None = None, assets: bool = False
+        self,
+        *,
+        tab: str = "active",
+        tab_id: int | None = None,
+        assets: bool = False,
+        activate: bool = False,
     ) -> dict[str, Any]:
         """`snapshot` without taking the browser lock — for a caller already holding it.
 
@@ -2994,6 +3005,11 @@ class ScholarService:
         # the page. A parameter of `snapshot`, not a new verb.
         if assets:
             params["assets"] = True
+        # A renderer that is not painting may never put the article body in the DOM, so a
+        # re-capture asks the extension to bring the window and the tab forward first. The first
+        # capture never does this: a read that succeeds must not steal focus (2026-12-09).
+        if activate:
+            params["activate"] = True
         action = Action("snapshot", params) if params else Action("snapshot")
         first = adapter.execute(action, timeout_ms=config.snapshot_timeout_ms())
         if not first.ok:

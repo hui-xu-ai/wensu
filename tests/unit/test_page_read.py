@@ -139,7 +139,10 @@ def test_view_full_follows_the_pages_own_fulltext_url(tmp_path: Path) -> None:
                 {"verb": "goto", "data": {"url": "https://doi.org/10.1021/jacs.6c13448"}},
                 {"verb": "sleep", "data": {"ms": 1}},
                 reply(landing_blob, "https://pubs.acs.org/doi/10.1021/jacs.6c13448", "A paper"),
-                # the abstract page triggers one extra look at the same tab
+                # the abstract page triggers two extra looks at the same tab: one unchanged
+                # take is not proof the page has settled
+                {"verb": "sleep", "data": {"ms": 1_500}},
+                reply(landing_blob, "https://pubs.acs.org/doi/10.1021/jacs.6c13448", "A paper"),
                 {"verb": "sleep", "data": {"ms": 1_500}},
                 reply(landing_blob, "https://pubs.acs.org/doi/10.1021/jacs.6c13448", "A paper"),
                 {
@@ -179,6 +182,18 @@ def test_the_default_view_navigates_once_even_when_the_page_names_a_fulltext_url
             [
                 {"verb": "goto", "data": {"url": "https://doi.org/10.1021/jacs.6c13448"}},
                 {"verb": "sleep", "data": {"ms": 1}},
+                {
+                    "verb": "snapshot",
+                    "data": {
+                        "token": "t1",
+                        "total": len(blob),
+                        "base64": base64.b64encode(blob).decode("ascii"),
+                        "url": "https://pubs.acs.org/doi/10.1021/jacs.6c13448",
+                        "title": "A paper",
+                        "captcha_visible": False,
+                    },
+                },
+                {"verb": "sleep", "data": {"ms": 1_500}},
                 {
                     "verb": "snapshot",
                     "data": {
@@ -299,6 +314,8 @@ def test_a_fulltext_follow_up_that_hits_a_wall_is_reported_as_a_wall(tmp_path: P
                 reply(article_url),
                 {"verb": "sleep", "data": {"ms": 1_500}},
                 reply(article_url),
+                {"verb": "sleep", "data": {"ms": 1_500}},
+                reply(article_url),
                 # the follow-up navigation is refused by the site
                 {
                     "verb": "goto",
@@ -362,6 +379,8 @@ def test_a_fulltext_follow_up_whose_snapshot_is_a_wall_is_reported_as_a_wall(
             [
                 {"verb": "goto", "data": {"url": doi_url}},
                 {"verb": "sleep", "data": {"ms": 1}},
+                landing_reply(),
+                {"verb": "sleep", "data": {"ms": 1_500}},
                 landing_reply(),
                 {"verb": "sleep", "data": {"ms": 1_500}},
                 landing_reply(),

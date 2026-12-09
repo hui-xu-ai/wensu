@@ -1348,6 +1348,23 @@ async function onHostMessage(message, channel) {
         return;
       }
 
+      if (params.activate === true) {
+        // A tab the browser is not painting can serialize as the page frame only, with the
+        // article body missing: `pageCapture` snapshots the DOM as it stands, and a renderer
+        // that is not painting may never put the body there (2026-12-09: the same URL was
+        // complete in the reader's own tab and a 604 KB shell in ours). Bringing the window
+        // and the tab forward is the lever `walkForFigures` already uses for lazy images.
+        try {
+          const current = await chrome.tabs.get(tab.id);
+          if (current && current.windowId) {
+            await chrome.windows.update(current.windowId, { focused: true });
+          }
+          await chrome.tabs.update(tab.id, { active: true });
+        } catch (error) {
+          /* best effort: a window that refuses focus still gets the capture below */
+        }
+      }
+
       const blob = await chrome.pageCapture.saveAsMHTML({ tabId: tab.id });
       const bytes = new Uint8Array(await blob.arrayBuffer());
       // Figures the network already delivered travel as their own tokens: the page's first chunk
