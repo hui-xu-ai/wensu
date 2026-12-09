@@ -4,6 +4,27 @@ All notable changes to this project are documented here.
 Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 Versioning: [Semantic Versioning](https://semver.org/).
 
+## [0.19.17] - 2026-12-09
+
+### Fixed — 客户端渲染的文章只抓到外壳（4 个 DOI 实测由失败转成功）
+
+`page_read` 在导航返回后约 1 秒抓一次，而 Next.js/React 文章页先画出菜单与页脚、正文几百毫秒到几秒后才进
+DOM。抓到的 617 KB「外壳」被判成 `abstract_only` 或 `pdf_only`，读者看到的是「没有全文」——实际是抓早了。
+
+- **按体积收敛重抓**：无正文且页面没有墙时，每 1.5 s 再抓一次，最多 4 次；体积不再增长即停（真正只有
+  摘要的页面不会空转）；抓取 0 额度，旧的那份删掉。
+- **`headings` 不再是「已渲染」的判据**：外壳自带 heading，正是它让外壳被判成完成。
+- 实测（各 1 额度）：`10.1016/j.jmapro.2022.07.035` 1,015 词 → **19,997 词 / 40 节**；
+  `10.1016/j.progpolymsci.2020.101233` 418 词 → **7,221 词 / 17 节**；
+  `10.1089/soro.2019.0115` → **7,039 词**；`10.1089/soro.2018.0136` → **13,652 词**。
+- 仍然**不下载 PDF**（AGENTS.md §1）：`pdf_only` 分支保留，只是不再把「正文还没渲染」误判成它。
+
+### Added — Mary Ann Liebert 收录
+
+`10.1089`（*Soft Robotics* 等）此前不在精选清单里，`page_read` 连导航都不发就回 `unsupported_site`。
+新增 `liebert` 条目，并把它在国内网络下的落地平台 `sage.cnpereading.com` 一并算作可导航域
+（否则导航发生后才被 `policy.domain` 拒掉，同样取不到正文）。
+
 ## [0.19.16] - 2026-12-06
 
 ### Fixed — 全量验收（2026-12-06 第 2 轮）发现的四批缺陷
