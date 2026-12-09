@@ -71,6 +71,10 @@ _ARTICLE_SETTLE_MS = 1_200
 # capture happens anyway; the second keeps a single observation RPC well inside the host limit.
 _OBSERVE_RPC_MS = 8_000
 _SECOND_LOOK_MS = 1_500
+# How many extra looks a read takes when the page has no body yet. Each one is a capture the
+# browser already has the bytes for (0 quota, ~100 ms measured); the wall clock is what the
+# bound protects: 4 × 1.5 s sits inside the 15 s a single read may take.
+_CAPTURE_ATTEMPTS = 4
 
 
 def _classify_saved(saved: dict[str, Any], *, url: str = "") -> dict[str, Any]:
@@ -93,15 +97,33 @@ def _still_rendering(probe: dict[str, Any]) -> bool:
 
     A challenge wall (`blocked` / `challenge`) is never a late page: the second snapshot
     would be a second fetch of the wall, which ADR 0004 forbids.
+
+    `headings` used to be part of this test, and that is exactly how a client-rendered shell
+    passed as finished: a Next.js page paints its menu and footer (with headings) long before
+    the article body, so the read kept a 617 KB frame instead of the 9.4 MB article behind it
+    (2026-12-09, `10.1089/soro.2019.0115`: the API returns the full page in ~100 ms; we simply
+    asked too early, once). The caller now re-captures a bounded number of times and keeps the
+    richest result, so `headings` no longer has to decide.
     """
 
     return (
         probe.get("status") == "no_html"
-        and probe.get("reason") in {"abstract_only", "paywall"}
-        and not probe.get("headings")
+        # `pdf_only` is excluded: that page will never grow a body, and a re-capture would only
+        # burn time. `not_written` is included: a capture that wrote nothing may still be late.
+        and probe.get("reason") in {"abstract_only", "paywall", "not_written"}
         # A blocking marker means the body is behind a wall, so no amount of waiting helps;
         # a soft one ("institutional access") is printed on pages that are still painting.
         and not probe.get("blocking_hits")
+    )
+
+
+def _capture_rank(probe: dict[str, Any]) -> tuple[int, int, int]:
+    """How much of the article a capture holds: body first, then sections, then words."""
+
+    return (
+        1 if probe.get("status") == "ok" else 0,
+        int(probe.get("sections") or 0),
+        int(probe.get("prose_words") or 0),
     )
 
 
@@ -2091,9 +2113,19 @@ class ScholarService:
                     }
                 raise
             probe = _classify_saved(saved, url=final_url)
-            if _still_rendering(probe):
-                # No article body, but also no sign-in prompt: the page is still painting,
-                # not paywalled. One bounded second look, same page, same quota.
+            # A client-rendered article is not in the DOM one second after the navigation, and
+            # the capture is cheap (0 quota, ~100 ms measured on a 9.4 MB page), so look again a
+            # bounded number of times and keep the richest take. The old code took exactly one
+            # extra look and only when the shell had no headings — which a real shell has
+            # (2026-12-09, `10.1089/soro.2019.0115`: shell 617 KB, article 9.4 MB).
+            attempts = 0
+            seen_bytes = int(saved.get("bytes") or 0)
+            while (
+                attempts < _CAPTURE_ATTEMPTS
+                and saved.get("status") != "blocked"
+                and _still_rendering(probe)
+            ):
+                attempts += 1
                 self._run(
                     Plan(
                         channel=f"page:{publisher.name}",
@@ -2104,12 +2136,32 @@ class ScholarService:
                 )
                 retry = self._snapshot_locked(tab="work")
                 retry_probe = _classify_saved(retry, url=final_url)
-                if retry_probe.get("status") == "ok":
-                    # The second look wins, so the first one is inspection debris: delete it
+                retry_bytes = int(retry.get("bytes") or 0)
+                if retry_probe.get("status") == "blocked":
+                    # The wall appeared between the two looks: stop here and report it, rather
+                    # than keep capturing a challenge page (ADR 0004).
+                    with suppress(OSError):
+                        Path(str(saved.get("path") or "")).unlink()
+                    saved, probe = retry, retry_probe
+                    break
+                if _capture_rank(retry_probe) > _capture_rank(probe):
+                    # The later take wins, so the earlier one is inspection debris: delete it
                     # rather than leave a copy of an older render next to the article.
                     with suppress(OSError):
                         Path(str(saved.get("path") or "")).unlink()
                     saved, probe = retry, retry_probe
+                    seen_bytes = max(seen_bytes, retry_bytes)
+                    if probe.get("status") == "ok":
+                        break
+                    continue
+                with suppress(OSError):
+                    Path(str(retry.get("path") or "")).unlink()
+                # No better body and the bytes stopped growing: this page is not still painting,
+                # it simply has no article of its own (an abstract page, a landing page, a
+                # preprint stub). Waiting again would spend a second and change nothing.
+                if retry_bytes <= seen_bytes:
+                    break
+                seen_bytes = retry_bytes
             readable = Path(str(saved.get("path") or ""))
             if saved.get("status") == "blocked" or probe.get("status") == "blocked":
                 # The site asked for a person (extension-level challenge or the probe's own
