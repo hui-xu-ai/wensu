@@ -41,6 +41,21 @@ token / OIDC 发布。
 
 **顺序很重要**（2026-12-09 实测）：先本机 `pnpm publish`，**再**推 `npm-v` tag。反过来推的话，
 CI 那一刻版本还不存在，就会走发布分支，凭据失效时依旧报红。
+
+**推 tag 之前要确认 registry 真的可见了**（2026-12-10 实测）：`npm view` 会命中 CDN 缓存，
+`pnpm publish` 成功之后几十秒内它仍可能报 404 —— 我照"先发布再推 tag"做了，仍然红了一次，
+就是因为没等元数据可见。用带时间戳的地址复核：
+
+```powershell
+Invoke-RestMethod "https://registry.npmjs.org/@hui-xu-ai%2Fdsh-wensu/0.19.21?ts=$([int](Get-Date -UFormat %s))" |
+  Select-Object version
+```
+
+**推完 tag 必须回看这次 workflow 的结论**（`gh run list --workflow publish-npm.yml --limit 1`）。
+现在 `publish-npm.yml` 的职责只有两件：tag 推送时**校验版本是否已在 registry**（重试 3 次、
+`--prefer-online`，不在就红并提示"先本机发布"），以及手动 `workflow_dispatch` + `publish: true`
+时**代发**。CI 再也没有"因缓存误判而用旧 token 发布"这条路径。
+
 bundle **不产生 GitHub Release** —— Release 只跟 Python 包（`v*` tag → `release.yml` → GitHub Release + PyPI）。
 
 > npm token 失效属于**前置条件**问题，不是发布步骤：`pnpm whoami` 报 401 时按 §5

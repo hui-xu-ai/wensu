@@ -2,6 +2,11 @@ name: publish-npm
 
 on:
   workflow_dispatch:
+    inputs:
+      publish:
+        description: "真正发布 bundle（否则只做校验）"
+        type: boolean
+        default: false
   push:
     tags:
       - "npm-v*"
@@ -41,30 +46,54 @@ jobs:
             exit 1
           fi
 
-      # The bundle is normally published from the developer machine (`pnpm publish`, see
-      # docs/publishing.md §2), and the tag only records the version. So a run for a version
-      # that already exists is success, not failure: reporting it red trained everyone to
-      # ignore this workflow (2026-12-09, three red runs for versions that were on the
-      # registry all along). Only a version that is *missing* after both auth paths fail is a
-      # real failure.
-      - name: Skip when the version is already on the registry
-        id: exists
+      # The bundle is published from the developer machine (`pnpm publish`, see
+      # docs/publishing.md §2); this tag only records the version. So the job's real
+      # question is "is that version on the registry?", and a single `npm view` cannot
+      # answer it: registry metadata is CDN-cached and answers 404 for a version that
+      # was published seconds ago (measured 2026-12-10 — the tag was pushed 60 s after
+      # `pnpm publish`, the check still saw nothing, and the run fell through to a
+      # publish branch whose token had been dead since 2026-12-09 → red for a release
+      # that was fine). Three attempts, ten seconds apart, with `--prefer-online`.
+      - name: Verify the version is on the registry
+        id: verify
         run: |
           name="$(npm pkg get name | tr -d '"')"
           version="$(npm pkg get version | tr -d '"')"
-          if npm view "${name}@${version}" version >/dev/null 2>&1; then
-            echo "already=true" >> "$GITHUB_OUTPUT"
-            echo "::notice::${name}@${version} is already published — nothing to do."
+          present=false
+          for attempt in 1 2 3; do
+            if npm view "${name}@${version}" version --prefer-online >/dev/null 2>&1; then
+              present=true
+              break
+            fi
+            echo "attempt ${attempt}: ${name}@${version} not visible yet"
+            sleep 10
+          done
+          echo "present=${present}" >> "$GITHUB_OUTPUT"
+          if [ "${present}" = "true" ]; then
+            echo "::notice::${name}@${version} is on the registry — nothing to publish."
           else
-            echo "already=false" >> "$GITHUB_OUTPUT"
+            echo "::warning::${name}@${version} is not on the registry."
           fi
 
-      # Two authentication paths, one of which must be configured on the package:
+      # A tag that names an unpublished version is a broken promise; say how to fix it
+      # instead of letting a dead credential produce a 404 nobody can read.
+      - name: A pushed tag must name a published bundle
+        if: github.event_name == 'push' && steps.verify.outputs.present != 'true'
+        run: |
+          echo "::error::${GITHUB_REF_NAME} was pushed but this version is not on the registry."
+          echo "Publish it from the developer machine first (docs/publishing.md §2):"
+          echo "  Set-Location packages\\dsh-wensu; pnpm publish --access public --no-git-checks"
+          echo "then push the tag."
+          exit 1
+
+      # Publishing from CI is now an explicit, manual decision (`workflow_dispatch` with
+      # `publish: true`), never an accident of a missed cache check. Two authentication
+      # paths, one of which must be configured on the package:
       #   1. a repository secret NPM_TOKEN (classic or granular token), or
       #   2. a Trusted Publisher for hui-xu-ai/wensu + this workflow file (OIDC, no secret).
       - name: Detect npm credentials
         id: auth
-        if: steps.exists.outputs.already != 'true'
+        if: github.event_name == 'workflow_dispatch' && inputs.publish && steps.verify.outputs.present != 'true'
         env:
           NPM_TOKEN: ${{ secrets.NPM_TOKEN }}
         run: |
@@ -75,11 +104,11 @@ jobs:
           fi
 
       - name: Publish with npm token
-        if: steps.exists.outputs.already != 'true' && steps.auth.outputs.present == 'true'
+        if: github.event_name == 'workflow_dispatch' && inputs.publish && steps.verify.outputs.present != 'true' && steps.auth.outputs.present == 'true'
         run: npm publish --access public --provenance
         env:
           NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
 
       - name: Publish with OIDC trusted publisher
-        if: steps.exists.outputs.already != 'true' && steps.auth.outputs.present != 'true'
+        if: github.event_name == 'workflow_dispatch' && inputs.publish && steps.verify.outputs.present != 'true' && steps.auth.outputs.present != 'true'
         run: npm publish --access public --provenance
