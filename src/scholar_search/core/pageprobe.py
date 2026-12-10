@@ -291,6 +291,11 @@ def classify_mhtml(path: Path, *, url: str = "") -> dict[str, object]:
 
     A challenge wall is reported before anything else is considered: it is not a paywall,
     not an abstract shell and not a page that is still painting.
+
+    `sections` here is a **marker count over the raw HTML** (how many `<section`-ish strings
+    the page carries), not the number of sections the converter produced — compare
+    `page2md`'s `sections_total` for that. `10.1002/adfm.202003491` legitimately reports
+    `sections: 1` here and `sections_total: 17` there (2026-12-10 audit, B-8).
     """
 
     raw = _html_of(path)

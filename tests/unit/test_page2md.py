@@ -14,6 +14,7 @@ import email.mime.text
 import json
 import shutil
 import sys
+import types
 from pathlib import Path
 
 import pytest
@@ -203,6 +204,146 @@ def test_table_becomes_pipe_table_with_math_cells() -> None:
     assert "| 1 | $2$ |" in markdown
 
 
+ORPHAN_TABLE_HTML = """<!DOCTYPE html>
+<html><body>
+<div class="html-table_show"><table>
+  <thead><tr><th>k</th><th>value</th></tr></thead>
+  <tbody><tr><td>1</td><td>2</td></tr>
+         <tr><td>2</td><td>3</td></tr></tbody>
+</table></div>
+</body></html>
+"""
+
+
+def test_table_outside_any_section_is_adopted() -> None:
+    """有表、但没有 `<section>` 容器的页型（Liebert / T&F 那一类）。
+
+    `_adopt_orphan_tables` 把模块级 `_OWN_COUNTERS` 交给内联渲染器，而里面的
+    `tables_rendered` / `math_total` 只有某个 section 渲染过才会存在，于是
+    `counters["tables_rendered"] += 1` 抛 KeyError，被 `_extract_body` 吞成
+    `meta["sections_error"]`——实测两篇 10.1089 的 9/16 张表整批消失
+    （`10.1089/soro.2019.0115`、`10.1089/soro.2018.0136`）。
+    """
+
+    markdown, _chars, counters, sections, _backmatter = page2md._section_markdown(ORPHAN_TABLE_HTML)
+
+    assert counters["tables_rendered"] == 1
+    # 表头也算一行（与 `_adopt_orphan_tables` 里的 len(rows) 同口径）：header + 2 行数据。
+    assert counters["table_rows"] == 3
+    assert "| k | value |" in markdown
+    assert "| 1 | 2 |" in markdown
+    assert sections and sections[0][0] == "Tables"
+
+
+def test_sections_error_surfaces_as_warning() -> None:
+    """分节抽取失败不能只躺在 meta.json 里：`warnings` 是调用方唯一会读的地方。"""
+
+    warnings = page2md._warnings({"sections_error": "KeyError: 'tables_rendered'"})
+
+    assert any("分节抽取失败" in warning for warning in warnings)
+
+
+HEADING_ONLY_HTML = """<!DOCTYPE html>
+<html><body>
+<h2>Introduction</h2>
+<p>The transport resistance of a porous catalyst bed limits separation and reaction.</p>
+<h2>Materials and Methods</h2>
+<p>Topology optimization redistributes the porosity field to improve radial transport.</p>
+<h3>Protocol</h3>
+<p>Samples were prepared at three strain rates and each one was tested twice.</p>
+<h2>Results</h2>
+<p>The optimized bed raised the effective diffusivity by a factor of two.</p>
+</body></html>
+"""
+
+
+def test_headings_become_sections_when_the_page_has_no_containers(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """有 `<h2>`、没有 `<section>` 的页型（Liebert 走 sage 代理、Taylor & Francis）。
+
+    没装 trafilatura 时正文由 `_paragraph_fallback` 兜住，分节顺带就有了；装了 trafilatura
+    （真实安装态的默认）正文来自它，容器遍历仍是 0–1 节 ⇒ `sections/`、`index.json`、
+    按节阅读全部落空，而正文里标题排得好好的（实测 10.1089 两篇、10.1080 一篇，2026-12-10）。
+    """
+
+    body_markdown = "\n\n".join(
+        [
+            "## Introduction",
+            INTRO,
+            "## Materials and Methods",
+            METHOD,
+            "### Protocol",
+            "Samples were prepared at three strain rates and each one was tested twice.",
+            "## Results",
+            "The optimized bed raised the effective diffusivity by a factor of two.",
+        ]
+    )
+    stub = types.SimpleNamespace(
+        extract_metadata=lambda html: types.SimpleNamespace(
+            title="Test paper", author=None, date=None, sitename="Test site", url=""
+        ),
+        extract=lambda html, **kwargs: body_markdown,
+    )
+    monkeypatch.setitem(sys.modules, "trafilatura", stub)
+
+    _body, info = page2md._extract_body(HEADING_ONLY_HTML)
+
+    assert info["sections_source"] == "headings"
+    assert [title for title, _level, _blocks in info["sections_found"]] == [
+        "Introduction",
+        "Materials and Methods",
+        "Protocol",
+        "Results",
+    ]
+
+
+def test_an_interrupted_conversion_says_in_progress_in_meta(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """中断的转换不能留下一个"看起来完整"的目录。
+
+    转换分几次落盘（page.md → sections/ → index.json → brief → meta.json）：实测 44 次里有 1 次
+    只剩 page.md 与 sections/、没有 meta.json，也没有任何告警（2026-12-10 核查）。现在先把
+    `status: in_progress` 写进 meta.json，正常结束再覆盖成 ok。
+    """
+
+    source = tmp_path / "page.html"
+    source.write_text(PLAIN_HTML, encoding="utf-8")
+    out = tmp_path / "out"
+
+    def explode(*_args: object, **_kwargs: object) -> None:
+        raise RuntimeError("interrupted")
+
+    monkeypatch.setattr(page2md, "_write_brief", explode)
+    with pytest.raises(RuntimeError):
+        page2md.convert(source, out)
+
+    meta = json.loads((out / "meta.json").read_text(encoding="utf-8"))
+    assert meta["status"] == "in_progress"
+
+
+def test_a_finished_conversion_marks_meta_ok(tmp_path: Path) -> None:
+    source = tmp_path / "page.html"
+    source.write_text(PLAIN_HTML, encoding="utf-8")
+
+    meta = page2md.convert(source, tmp_path / "out")
+
+    assert meta["status"] == "ok"
+
+
+def test_thin_sections_are_judged_against_the_body() -> None:
+    """阈值本身也要锁住：两节但只占正文 1/10 也算法薄。"""
+
+    two = [("A", 2, ["one two three"]), ("B", 2, ["four five six"])]
+    one = [("A", 2, ["one two three"])]
+
+    assert page2md._sections_are_thin([], "word " * 100)
+    assert page2md._sections_are_thin(one, "word " * 100)
+    assert page2md._sections_are_thin(two, "word " * 100)
+    assert not page2md._sections_are_thin(two, " ".join(["word"] * 20))
+
+
 def test_figure_is_placed_inline_and_copied(sample_dir: Path, tmp_path: Path) -> None:
     out = tmp_path / "out"
     markdown, _chars, _counters, _sections, _backmatter = page2md._section_markdown(
@@ -231,6 +372,30 @@ def test_warning_when_pandoc_unavailable() -> None:
     warnings = page2md._warnings({"math_total": 5, "math_pandoc": 0})
 
     assert any("自研转换器" in warning for warning in warnings)
+
+
+def test_remote_images_without_a_local_copy_are_counted(tmp_path: Path) -> None:
+    """远程图 + MHTML 里没有副本 = 本地没有这张图，必须计数并告警。
+
+    实测一篇（`10.1016/j.mser.2020.100596`）72 张图全是远程链接、`images_missing: 0`、
+    `warnings` 为空（2026-12-10 核查）：图片静默缺失时下游无从知道。
+    """
+
+    page = (
+        '<html><body><article><section id="s1"><h2>1. Introduction</h2>'
+        "<p>A body paragraph long enough to be kept as part of the article text.</p>"
+        '<figure><img src="https://cdn.example.org/fig1.png" alt="Fig. 1"/></figure>'
+        "</section></article></body></html>"
+    )
+    outer = email.mime.multipart.MIMEMultipart("related")
+    outer.attach(email.mime.text.MIMEText(page, "html", "utf-8"))
+    source = tmp_path / "page.mhtml"
+    source.write_bytes(outer.as_bytes())
+
+    meta = page2md.convert(source, tmp_path / "out")
+
+    assert meta["images_missing"] >= 1
+    assert any("图片" in warning for warning in meta["warnings"])
 
 
 def test_mhtml_input_is_unpacked(tmp_path: Path) -> None:
@@ -352,6 +517,43 @@ def test_cut_tail_keeps_a_one_off_repeat() -> None:
 
     assert "A closing remark that is unique." in cut
     assert cut.count(INTRO) == 2
+
+
+def test_cut_tail_does_not_read_caption_and_heading_duplicates_as_a_replay() -> None:
+    """重放的证据只能是**正文段落**。
+
+    Wiley 页面把同一张图的图注印三遍（行内粗体、`![…]` 图块、斜体），小节标题也会先在
+    目录/导语里出现一次；旧规则把"图注重复 + 标题重复"算成两处重放，于是在节边界处截断，
+    真实文章 `10.1002/adfm.202003491` 因此丢掉 3.1/3.4/4.1/5/5.1（27% 的节文本），
+    `10.1002/adma.202002211` 连结论一起丢（2026-12-10 核查）。
+    """
+
+    heading = "### 3.1 Geometric Microengineering Designs for Resistive Pressure Sensors"
+    caption = (
+        "*Figure 7 Microengineering the active layer in resistive pressure sensors. A When "
+        "compressing a micropatterned structure, the contact area increases."
+    )
+    image = "![Figure 7 Microengineering the active layer.](files/fig7.png)"
+    markdown = "\n\n".join(
+        [
+            "## 3 Resistive Pressure Sensors",
+            INTRO,
+            heading,
+            METHOD,
+            caption,
+            image,
+            caption,
+            heading,
+            "A body paragraph that appears once, deep inside section 3.1, and must survive.",
+            "## 6 Conclusions",
+            "The closing argument that the truncation used to delete.",
+        ]
+    )
+
+    cut = page2md._cut_tail(markdown)
+
+    assert "must survive" in cut
+    assert "closing argument" in cut
 
 
 def test_cut_tail_drops_declarations_and_recommendation_cards() -> None:

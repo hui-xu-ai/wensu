@@ -2883,6 +2883,17 @@ class ScholarService:
             "warnings": meta.get("warnings") or [],
             "references_csv": meta.get("references_csv") or "",
             "references": meta.get("references") or 0,
+            # 这两项以前只写在 meta.json 里，调用方拿不到就没法判断"读全没有"
+            # （2026-12-10 核查：44 次调用全部如此）。`coverage.ratio` 是转换后词数 / 页面词数，
+            # `sections_total` 是分节数，`sections_source` 说明分节从哪来
+            # （containers / headings / paragraphs）。
+            "coverage": meta.get("coverage"),
+            "sections_total": meta.get("sections_total"),
+            "sections_source": meta.get("sections_source"),
+            "table_rows": meta.get("table_rows"),
+            # 转换是分几次落盘的：`complete` 为 False 时 page.md/sections 可能缺件，
+            # 读 meta.json 的 `status` 会看到 in_progress（中断）而不是 ok。
+            "complete": meta.get("status") == "ok",
         }
 
     def snapshot(self) -> dict[str, Any]:

@@ -775,19 +775,33 @@ def _adopt_orphan_tables(
     if not orphans:
         return collected
 
+    # Its own counters, merged at the end like `_own_blocks` does: the module-level
+    # `_OWN_COUNTERS` only carries the keys a *section* render produced, so a page with
+    # tables but no `<section>` container (Liebert / Taylor & Francis shape) died on the
+    # first `counters["tables_rendered"] += 1` with a KeyError that `_extract_body`
+    # swallowed into `meta["sections_error"]` — both 10.1089 captures lost every table
+    # that way (measured 2026-12-10: 9 and 16 body tables, 0 rows in the Markdown).
+    counters = {
+        "math_total": 0,
+        "math_failed": 0,
+        "math_truncated": 0,
+        "tables_rendered": 0,
+        "tables_skipped_inline": 0,
+        "images_inline": 0,
+    }
     remaining = list(collected)
     trailing: list[str] = []
     for table in orphans:
         rows = table.xpath(".//tr")
         if len(rows) < 2:
             # A one-row table is layout (MDPI uses one for the licence banner), not content.
-            _OWN_COUNTERS["tables_layout"] = int(_OWN_COUNTERS.get("tables_layout", 0)) + 1
+            counters["tables_layout"] = int(counters.get("tables_layout", 0)) + 1
             continue
-        markdown = _table_markdown(table, _OWN_COUNTERS)
+        markdown = _table_markdown(table, counters)
         if not markdown.strip():
-            _OWN_COUNTERS["tables_unplaced"] = int(_OWN_COUNTERS.get("tables_unplaced", 0)) + 1
+            counters["tables_unplaced"] = int(counters.get("tables_unplaced", 0)) + 1
             continue
-        _OWN_COUNTERS["table_rows"] = int(_OWN_COUNTERS.get("table_rows", 0)) + len(rows)
+        counters["table_rows"] = int(counters.get("table_rows", 0)) + len(rows)
         heading = table.xpath("preceding::*[self::h1 or self::h2 or self::h3 or self::h4][1]")
         anchor = _text(heading[0]) if heading else ""
         placed = False
@@ -801,6 +815,9 @@ def _adopt_orphan_tables(
             trailing.append(markdown)
     if trailing:
         remaining.append(("Tables", 3, trailing))
+    _OWN_COUNTERS.update(
+        {key: _OWN_COUNTERS.get(key, 0) + value for key, value in counters.items()}
+    )
     return remaining
 
 
@@ -878,10 +895,29 @@ def _repeats(key: str, fingerprints: list[str]) -> bool:
     return False
 
 
-def _replays(window: list[str], fingerprints: list[str]) -> bool:
-    """Two repeating blocks inside one window = the extractor is replaying, not quoting."""
+def _is_replay_evidence(block: str) -> bool:
+    """只有正文段落能证明"提取器在重放"，标题与图注不能。
 
-    repeats = sum(1 for block in window if _repeats(_normalise(block), fingerprints))
+    Wiley 把同一张图的图注印三遍（行内粗体、`![…]` 图块、斜体），分节遍历也会输出页面目录里
+    已经出现过的标题。旧规则把"图注重复 + 标题重复"当成两处重放证据，于是在节边界截断，
+    `10.1002/adfm.202003491` 因此丢掉 3.1/3.4/4.1/5/5.1（27% 的节文本），
+    `10.1002/adma.202002211` 连结论一起丢（2026-12-10 核查）。
+    """
+
+    text = block.strip()
+    if text.startswith("#") or text.startswith("!["):
+        return False
+    return not _CAPTION_LEAD.match(text)
+
+
+def _replays(window: list[str], fingerprints: list[str]) -> bool:
+    """Two repeating *paragraphs* inside one window = the extractor is replaying, not quoting."""
+
+    repeats = sum(
+        1
+        for block in window
+        if _is_replay_evidence(block) and _repeats(_normalise(block), fingerprints)
+    )
     return repeats >= 2
 
 
@@ -1225,7 +1261,16 @@ def _figure_markdown(html: str, limit: int = 40, skip: frozenset[str] = frozense
 # ----------------------------------------------------------------------- 合并
 
 
-def _merge_markdown(sections: str, main_body: str | None, *, min_chars: int = 60) -> str:
+def _merge_markdown(
+    sections: str, main_body: str | None, *, min_chars: int = 60, keep_headings: bool = False
+) -> str:
+    """按顺序合并"容器分节"与 trafilatura 正文，重复段落只留一份。
+
+    `keep_headings` 默认关闭：分节正常时，trafilatura 的标题与分节标题是同一批，留下只会重复。
+    但分节太薄时（Liebert/T&F 页型）它的标题就是页面上唯一的结构，必须留下——否则 `page.md`
+    连 `## Introduction` 都没有，`_sections_from_markdown` 也无从重建分节。
+    """
+
     if not main_body:
         return sections
     if not sections:
@@ -1238,7 +1283,12 @@ def _merge_markdown(sections: str, main_body: str | None, *, min_chars: int = 60
     extra: list[str] = []
     for block in main_body.split("\n\n"):
         text = block.strip()
-        if not text or text.startswith("#") or text.startswith("![") or len(text) < min_chars:
+        if not text:
+            continue
+        if text.startswith("#"):
+            if not keep_headings:
+                continue
+        elif text.startswith("![") or len(text) < min_chars:
             continue
         if fingerprint(text) in seen:
             continue
@@ -1271,6 +1321,22 @@ def _word_count(text: str | None) -> int:
     stripped = re.sub(r"(?m)^#{1,6} .*$", " ", text)
     stripped = re.sub(r"!\[[^\]]*\]\([^)]*\)", " ", stripped)
     return len([token for token in re.split(r"\s+", stripped) if len(token) > 1])
+
+
+def _sections_are_thin(found: list[tuple[str, int, list[str]]], body: str) -> bool:
+    """容器分节是否薄到"等于没分节"。
+
+    Liebert（10.1089，走 sage 代理）与 Taylor & Francis 都印了真正的小节标题，却没有任何
+    `<section>` 容器：容器遍历只拿到 0–1 节，`sections/`、`index.json`、按节阅读全部落空，
+    而正文里的 `## Introduction` 一排标题就在那儿（2026-12-10 核查）。分节数 ≤1、或分节正文
+    不到整体正文的四分之一时，都算薄。
+    """
+
+    if len(found) <= 1:
+        return True
+    section_words = sum(len(" ".join(blocks).split()) for _title, _level, blocks in found)
+    body_words = len(body.split())
+    return body_words > 0 and section_words * 4 < body_words
 
 
 def _sections_from_markdown(markdown: str) -> list[tuple[str, int, list[str]]]:
@@ -1381,6 +1447,7 @@ def _extract_body(html: str) -> tuple[str | None, dict[str, object]]:
         info["sections_error"] = f"{type(error).__name__}: {error}"
     info["bytes_sections"] = len(sections.encode("utf-8"))
     info["sections_found"] = found_sections
+    info["sections_source"] = "containers"
     # Side-channel out of `_extract_body`: `convert` pops it before meta.json is written,
     # so these paragraphs land in references.csv only, never in the metadata.
     info["backmatter_paragraphs"] = backmatter
@@ -1409,6 +1476,21 @@ def _extract_body(html: str) -> tuple[str | None, dict[str, object]]:
             # `sections_found`. Replacing only `page.md` left an ACS article with 16 KB of body
             # and an index holding "Supporting Information" (audit 2026-11-26, R31-02).
             info["sections_found"] = _sections_from_markdown(body)
+            info["sections_source"] = "paragraphs"
+
+    # 有标题、没容器的那一类站点（Liebert 走 sage 代理、T&F）：容器遍历拿到 0–1 节，但正文
+    # 里 `## Introduction` 一排标题就在那里。分节太薄时保留 trafilatura 的标题重合并一次，
+    # 用正文自带的标题重建分节——page.md 同时也补回了结构（2026-12-10 核查）。
+    if _sections_are_thin(found_sections, body) and main_body:
+        with_headings = _cut_tail(
+            _dedupe_blocks(_merge_markdown(sections, main_body, keep_headings=True))
+        )
+        rebuilt = _sections_from_markdown(with_headings)
+        if len(rebuilt) > len(found_sections):
+            body = with_headings
+            found_sections = rebuilt
+            info["sections_found"] = rebuilt
+            info["sections_source"] = "headings"
 
     figures = ""
     try:
@@ -1790,6 +1872,12 @@ def _warnings(meta: dict[str, Any]) -> list[str]:
         found.append("公式由自研转换器渲染（未找到 pandoc），复杂公式可能失真")
     if int(meta.get("tables_skipped_inline") or 0):
         found.append(f"{meta['tables_skipped_inline']} 个表格嵌在段落里未能单独成表")
+    if meta.get("sections_error"):
+        # 分节是 page.md、index.json、sections/ 的唯一来源；它整体失败时上面那些计数都会是 0，
+        # 而 meta.json 不是调用方会读的东西（实测两篇 10.1089 就这么静默丢了 9/16 张表）。
+        found.append(
+            f"分节抽取失败（{meta['sections_error']}）：正文小节与表格可能缺失，请核对原文"
+        )
     if meta.get("images_missing"):
         found.append(f"{meta['images_missing']} 张图片在本地找不到文件")
     if meta.get("noise_hits"):
@@ -1830,6 +1918,9 @@ _FURNITURE_MARKERS = (
 )
 _FURNITURE_MAX_CHARS = 400
 _TAIL_WINDOW = 4
+# A block that opens with a figure or table caption, with or without the `*…*` emphasis the
+# publishers wrap it in. Captions repeat because of layout, so they never prove a replay.
+_CAPTION_LEAD = re.compile(r"^\*{0,2}\s*(?:figure|fig\.|table)\s*\d", re.IGNORECASE)
 _EQ_LABEL = re.compile(r"\(\d{1,2}\)\s*[A-Za-z∇∂⇀]")
 _STOPWORD_TEXT = (
     "the and for with that this from were was are has have not but its their which these those "
@@ -2250,6 +2341,18 @@ def convert(
     # Not metadata: the popped paragraphs belong in references.csv, never in meta.json.
     backmatter = cast(list[str], info.pop("backmatter_paragraphs", []))
     out.mkdir(parents=True, exist_ok=True)
+    # 转换分几次落盘（page.md → sections/ → index.json → brief → meta.json），中途被杀掉会留下
+    # 一个"看起来完整"的目录：实测 44 次里有 1 次只剩 page.md 与 sections/、没有 meta.json，
+    # 也没有任何告警（2026-12-10 核查）。先把 in_progress 写进 meta.json，正常结束再覆盖成 ok：
+    # 中断时下游读到的是"进行中"，而不是"文件不存在"。
+    (out / "meta.json").write_text(
+        json.dumps(
+            {"status": "in_progress", "source": str(source), "tool": TOOL_VERSION},
+            ensure_ascii=False,
+            indent=2,
+        ),
+        encoding="utf-8",
+    )
     # One capture per article. When the caller converts the capture that already lives in
     # `pages/<slug>/page.mhtml` into `pages/<slug>/md/`, copying it next to the Markdown
     # doubles every article on disk (measured 2026-12-04: two identical 3 MB files per
@@ -2271,6 +2374,10 @@ def convert(
         else:
             markdown, copied, missing = _localise_images(body, source, out, _mhtml_parts(source))
             info["images_source"] = "mhtml"
+            # 远程链接且 MHTML 里没有对应副本：本地就是没有这张图，必须算进 missing。
+            # 以前这种静默通过——实测一篇 72 张远程图、`images_missing: 0`、无告警
+            # （`10.1016/j.mser.2020.100596`，2026-12-10 核查）。
+            missing += _count_remote(markdown)
         markdown = _dedupe_images(markdown)
         # Every image gets the page's own caption under it; alt text alone is invisible.
         markdown = _captionise_images(markdown, html)
@@ -2377,6 +2484,8 @@ def convert(
         cast(list[str], meta["warnings"]).append(
             "正文章节不足：站点没有提供可用的章节容器，正文集中在少数小节里，按节阅读的效果有限"
         )
+    # 覆盖开头那份 in_progress：同一路径上的最终元数据，`status: ok` 表示这次转换走完了全程。
+    meta["status"] = "ok"
     (out / "meta.json").write_text(json.dumps(meta, ensure_ascii=False, indent=2), encoding="utf-8")
     return meta
 

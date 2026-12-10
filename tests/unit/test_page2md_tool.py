@@ -54,6 +54,12 @@ def test_a_saved_page_is_converted_without_a_shell(tmp_path: Path) -> None:
     assert "1. Introduction" in text
     assert isinstance(result["warnings"], list)
     assert result["engine"], result
+    # 调用方要能自己判断"读全没有"：coverage / 分节数以前只在 meta.json 里
+    # （2026-12-10 核查：44 次调用全部拿不到这两个数）。
+    assert result["complete"] is True, result
+    assert result["sections_total"] >= 1, result
+    assert isinstance(result["coverage"], dict), result
+    assert result["coverage"]["ratio"] is not None, result
 
 
 def test_a_missing_page_is_an_error_rather_than_a_blank_markdown(tmp_path: Path) -> None:

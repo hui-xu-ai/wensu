@@ -4,6 +4,53 @@ All notable changes to this project are documented here.
 Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 Versioning: [Semantic Versioning](https://semver.org/).
 
+## [0.19.21] - 2026-12-10
+
+### Fixed — 正文解析：整节丢失、表格整批消失、分节落空
+
+四十四篇真实全文的逐篇复核（`Book\ch08-bionic-intelligent-materials\_research\11-wensu-test-report.md`
+的 16 条缺陷 + 逐条复现，结论见同目录 `12-wensu-triage.md`）挖出三处**正文侧**缺陷：
+
+- **整节被截断**：`_cut_tail` 的"重放"判定把**图注与标题的重复**也当成证据（Wiley 把同一张图的图注印
+  三遍：行内粗体、`![…]` 图块、斜体；分节遍历还会输出目录里已出现的标题），于是在节边界 `break`。
+  实测 `10.1002/adfm.202003491` 丢掉 3.1/3.4/4.1/5/5.1（27% 的节文本），`10.1002/adma.202002211`
+  连结论一起丢。现在只有**正文段落**能作证（`_is_replay_evidence`）。
+- **表格整批消失**：`_adopt_orphan_tables` 把模块级 `_OWN_COUNTERS` 交给内联渲染器，而这些键只有某个
+  section 渲染过才存在 ⇒ 有 `<table>`、没有 `<section>` 的页（Liebert 走 sage 代理）在
+  `counters["tables_rendered"] += 1` 处抛 `KeyError`，被 `_extract_body` 吞进 `meta["sections_error"]`，
+  既没进 `warnings` 也没进返回值：`10.1089/soro.2019.0115` 的 9 张表、`soro.2018.0136` 的 16 张表
+  全部消失。现在用局部 counters 再合并，并把 `sections_error` 提进 `warnings`。
+- **分节落空**：站点印了真正的小节标题却没有 `<section>` 容器时，容器遍历只拿到 0–1 节，`sections/`、
+  `index.json`、按节阅读全部为空，而 trafilatura 的 Markdown 里 `## Introduction` 一排标题齐全。
+  现在分节 ≤1 或不到正文 1/4 时，保留标题重合并一次并用正文标题重建分节，`meta.sections_source`
+  记 `containers / headings / paragraphs`。
+
+### Changed — 返回值不再需要读 `meta.json`
+
+- `page2md` 的返回体补 `coverage`（`source_words` / `extracted_words` / `ratio`）、`sections_total`、
+  `sections_source`、`table_rows`、`complete`：以前这些只在落盘 `meta.json` 里，44 次调用一次也拿不到。
+- 转换开工先写 `meta.json` 的 `status: in_progress`，正常结束覆盖成 `ok`：中断时下游读到的是"进行中"，
+  而不是"meta.json 不见了"（实测 44 次里有 1 次只剩 `page.md` 与 `sections/`）。
+- `images_missing` 现在把"仍是远程链接、MHTML 里没有副本"的图也计入：`10.1002/adfm.202003491`
+  的 32 张远程图以前是静默 0，现在会出现在 `warnings` 里。
+- `classify_mhtml` 注明 `sections` 是 HTML 标记计数，与 `sections_total` 不同义（同一篇可以是 `1` 与 `17`）。
+
+### 实测（真实捕获，0 配额）
+
+| 篇目 | 改前 | 改后 |
+|---|---|---|
+| `10.1002/adfm.202003491` | 8,485 词 / 缺 5 节 | 23,861 词 / 缺 0 节 |
+| `10.1002/admi.202101312` | 9,772 / 缺 8 节 | 15,354 / 缺 0 节 |
+| `10.1002/adma.202002211` | 6,450 / 缺 1 节 | 10,913 / 缺 0 节 |
+| `10.1089/soro.2019.0115` | 5,254 词 / 0 张表 / 0 节 | 8,206 词 / 97 行表 / 24 节 |
+| `10.1089/soro.2018.0136` | 10,542 / 0 张表 / 0 节 | 13,694 / 78 行表 / 30 节 |
+| `10.1080/21663831.2020.1743787` | 1 节（8 词） | 12 节 |
+| `10.1021/acs.chemrev.0c00938` | 1 节 | 13 节（+1,005 词） |
+
+分节本来就正常的页一律 `sections_source: containers`、词数逐字不变。新增 6 条单测（表格孤儿路径、
+`sections_error` 告警、图注不算重放、标题重建、阈值、远程图计数），`pytest tests/unit` 与
+`tests/contract` 全绿，`release-check` 的 types/lint/format 通过。
+
 ## [0.19.20] - 2026-12-09
 
 ### Changed — 读页不再“立即抓”，也不再“两次不变就放弃”
