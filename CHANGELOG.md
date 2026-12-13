@@ -4,6 +4,39 @@ All notable changes to this project are documented here.
 Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 Versioning: [Semantic Versioning](https://semver.org/).
 
+## [0.19.23] - 2026-12-13
+
+### Changed — 抓取不再分两步：`page_read` 自动转 Markdown，`page2md` 退场
+
+以前读完一篇要两次调用：`page_read` 存 `page.mhtml` 并让你「再调 `page2md`」，转不转由调用方
+自己决定，`page2md` 还能把产物写到库外。于是两种后果都真实发生过：转换被跳过，抓了却没有
+可读的 Markdown；`out_dir` 指到临时目录，清理一次就没了。
+
+现在一次调用做完：抓取 → 源文件落盘 → 自动转 `md/` → 记账。返回体直接给 `md`
+（`page_md` / `index_json` / `coverage` / `warnings`）与 `md_error`。转换失败不算抓取失败：
+源文件不可再生，留盘、`has_md=0`、`status=partial`，并如实报出原因。
+
+### Added — 文献库两条落点 + `library` 工具（ADR 0043 / 0044 / 0045）
+
+- **有 bib 的抓取直接进库**（`papers/<slug>/`），`library.db` 里一行 `status=ok`。
+- **没有 bib 的抓取（DOI 来自用户或其他渠道）进"未认领区"** `pending/<slug>/`，**不写库**。
+  抓取过程**不询问、不检索**——AI 把手上的活干完，用 `library(action="pending")` 汇总一次，
+  用户同意后用 `library(action="claim", dois=[…])` 认领：按 DOI 取 bib（`DO=("…")`，花额度）
+  → 搬目录进库 → 写行。查不到 bib 的条目原样留在未认领区并如实列出。
+- 新工具 `library(action="list"|"pending"|"claim")`，定位是**文献库的维护与管理**；
+  `page2md` 从工具表下线（工具净 +1）。老 `settings.json` 里写着 `page2md` 的会自动补上
+  `library` 并给出提示，不会出现"升级后新工具被白名单静默挡住"。
+- 题录与抓取列的写入路径彻底分开：`upsert_bib` 只写题录列（`wos_fetch`），`attach_capture`
+  只写抓取列（`page_read`），互相拒收对方的键——"题录只来自 bib"从约定变成结构性约束。
+- `wensu library init|status|list|pending|claim|backup|migrate`：库根可切换、库内只存相对路径、
+  迁移用 `VACUUM INTO` 快照 + 逐行自检，未认领区不进库根/备份/迁移，清理权始终在用户手里。
+
+### Fixed — 工具白名单读错了 home
+
+`StrictFastMCP` 用**默认 home** 读 `settings.json` 来决定哪些工具可见，测试与第二个 profile
+因此看到的是"这台机配置的"工具表。现在按服务自己的 home 读。这一条是跑真进程冒烟
+（`tools/mcp-smoke.py`，新增）时才暴露的：单测全绿也看不出来。
+
 ## [0.19.22] - 2026-12-13
 
 ### Fixed — DSH 升到 0.3.0-rc.1 后 bundle 被版本闸门拦在激活前
@@ -6589,7 +6622,6 @@ accepted now fail loudly.
 - ADRs 0001-0004: microkernel, read-only, native bridge, risk stop.
 - JSON schemas for records and MCP tools.
 - CNKI channel manifest (site version 2026.10), implementation pending.
-
 
 
 
