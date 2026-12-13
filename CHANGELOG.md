@@ -4,6 +4,22 @@ All notable changes to this project are documented here.
 Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 Versioning: [Semantic Versioning](https://semver.org/).
 
+## [0.19.22] - 2026-12-13
+
+### Fixed — DSH 升到 0.3.0-rc.1 后 bundle 被版本闸门拦在激活前
+
+桌面端升到 `0.3.0-rc.1`，0.19.21 的 bundle 仍钉着 `0.2.2-rc.5`：`plugin_manager list_bundles` 里
+该 bundle 是 `enabled: false` + `error.code: incompatible-version`
+（`requirements.engines.dsh: 0.2.2-rc.5` 对 `runtimeVersion: 0.3.0-rc.1`）、`rows: []`，
+`mcp__wensu__*` 八个工具一个都不出现，而 `wensu` 命令与桥接完全正常。与 0.12.57、0.17.11 两次
+同因事故一样，这是**精确 peer 的必然结果**，不是插件坏了。
+
+- `@deepseek-ai/dsh-mcp-client` 与 `engines.dsh` 一起精确钉到 `0.3.0-rc.1`（ADR 0017）。
+- 改之前先核对了新客户端的契约：`0.3.0-rc.1` 的 `StdioConfig` 仍收 `transport` / `serverName` /
+  `command` / `args` / `env` / `toolCallTimeoutMs` / `failOnStartupError`，工具公开名仍是
+  `mcp__<serverName>__<rawName>` ⇒ `packages/dsh-wensu/cordis.patch.yml` 一行未改。
+- `python scripts/check-bundle-compat.py` 读本机 asar 得到 `verdict: OK`（0.19.22 ↔ `0.3.0-rc.1`）。
+
 ## [0.19.21] - 2026-12-10
 
 ### Fixed — 正文解析：整节丢失、表格整批消失、分节落空
@@ -6573,7 +6589,6 @@ accepted now fail loudly.
 - ADRs 0001-0004: microkernel, read-only, native bridge, risk stop.
 - JSON schemas for records and MCP tools.
 - CNKI channel manifest (site version 2026.10), implementation pending.
-
 
 
 
