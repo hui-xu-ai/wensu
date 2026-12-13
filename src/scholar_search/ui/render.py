@@ -367,11 +367,18 @@ def render_library(
         doi = escape(str(record.get("doi") or record.get("slug") or ""))
         title = escape(str(record.get("title") or "（无标题）"))
         has_md = bool(record.get("hasMd"))
+        status = str(record.get("status") or "")
         read = (
             f'<a class="inline" href="/doc/{quote(slug, safe="")}">'
             f'<button type="button">阅读</button></a>'
             if has_md
-            else '<span class="sub">无 md</span>'
+            # "题录有了、正文还没抓" and "抓了但没转成 md" are different states; both used to
+            # read as "无 md", which told the user nothing about what to do next (0.20.4).
+            else (
+                '<span class="sub">未抓正文</span>'
+                if status == "known"
+                else '<span class="sub">无 md</span>'
+            )
         )
         # Acceptance gap G3a/P6: the /do/open-* routes in server.py worked, but no page
         # ever posted to them, so opening a file meant copying the path by hand. These
@@ -468,10 +475,24 @@ def _render_unclaimed(
             doi = escape(str(item.get("doi") or ""))
             title = escape(str(item.get("page_title") or "（无页面标题）"))
             when = escape(str(item.get("captured_at") or "")[:16].replace("T", " "))
-            mark = "有 md" if item.get("has_md") else "无 md"
-            rows.append(f"<tr><td>{doi}</td><td>{title}</td><td>{when}</td><td>{mark}</td></tr>")
+            slug = escape(str(item.get("slug") or ""))
+            folder = escape(str(item.get("path") or ""))
+            # The routes already resolve a slug across library → unclaimed → legacy
+            # (`ui.find_capture`), so the capture is readable and openable today; without these
+            # links the section was a dead list (0.20.4).
+            actions = [
+                f'<a class="inline" href="/doc/{quote(slug, safe="")}"><button type="button">阅读</button></a>'
+                if item.get("has_md")
+                else '<span class="sub">无 md</span>',
+                f'<form class="inline" method="post" action="/do/open-folder">'
+                f'<input type="hidden" name="path" value="{folder}">'
+                f"<button>打开文件夹</button></form>",
+            ]
+            rows.append(
+                f"<tr><td>{doi}</td><td>{title}</td><td>{when}</td><td>{''.join(actions)}</td></tr>"
+            )
         parts.append(
-            "<table><thead><tr><th>DOI</th><th>页面标题</th><th>抓取时间</th><th>转换</th>"
+            "<table><thead><tr><th>DOI</th><th>页面标题</th><th>抓取时间</th><th>操作</th>"
             "</tr></thead><tbody>" + "".join(rows) + "</tbody></table>"
         )
     if legacy:
@@ -679,6 +700,9 @@ def render_clean(
         listing = ""
     body = f"""<h2>清理</h2>
 <p class="hint">勾选要删除的条目，点击「删除选中」后出现确认与取消按钮，确认后执行删除。</p>
+<p class="hint">这里只处理 <b>0.19.23 之前的旧目录</b>。文献库（<code>papers/</code>）与未认领区
+（<code>pending/</code>）不在这里删除：前者用 <code>wensu library</code> 维护，后者用
+<code>wensu library pending --clear</code> 或库页的入口。</p>
 {notice}
 {_pager(page, pages, total, "tab=clean", size)}
 <form method="post" action="/do/clean-select">

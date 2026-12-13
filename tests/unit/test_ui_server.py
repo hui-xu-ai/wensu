@@ -177,6 +177,62 @@ def test_clearing_the_retrieval_history_asks_twice(server: ui.UiServer, home: Pa
     assert inbox.entries(home=home) == []
 
 
+def test_the_unclaimed_rows_can_be_read_and_opened(server: ui.UiServer, home: Path) -> None:
+    """未认领的行以前只有文字，没有入口——能力（/doc 与 open-folder）早就通了（0.20.4）。"""
+
+    from scholar_search.core import pending
+
+    directory = pending.item_dir(home, "10.1234_unclaimed.1")
+    (directory / "md").mkdir(parents=True)
+    (directory / "page.mhtml").write_text("<html></html>", encoding="utf-8")
+    (directory / "md" / "page.md").write_text("# unclaimed\n", encoding="utf-8")
+    pending.save(
+        home,
+        "10.1234_unclaimed.1",
+        {
+            "doi": "10.1234/unclaimed.1",
+            "page_title": "Unclaimed paper",
+            "captured_at": "2026-12-14",
+        },
+    )
+
+    status, body = _request(server, "/?tab=library")
+    markup = body.decode()
+
+    assert status == 200
+    assert "未认领区" in markup
+    assert "/doc/10.1234_unclaimed.1" in markup, "未认领项要能点开阅读"
+    assert 'action="/do/open-folder"' in markup
+
+
+def test_a_known_row_says_its_body_is_not_captured(server: ui.UiServer, home: Path) -> None:
+    """`known`（有题录未抓）不能显示成「无 md」——那两种状态下一步动作完全不同（0.20.4）。"""
+
+    from scholar_search.core import librarydb
+
+    root = home / "library"
+    with librarydb.open_db(root) as connection:
+        librarydb.upsert_bib(
+            connection,
+            {"doi": "10.1234/known.2", "slug": "10.1234_known.2", "title": "Known only"},
+        )
+
+    status, body = _request(server, "/?tab=library")
+    markup = body.decode()
+
+    assert status == 200
+    assert "Known only" in markup
+    assert "未抓正文" in markup
+
+
+def test_the_clean_page_says_what_it_does_not_cover(server: ui.UiServer) -> None:
+    status, body = _request(server, "/?tab=clean")
+    markup = body.decode()
+
+    assert status == 200
+    assert "文献库" in markup and "未认领区" in markup
+
+
 def test_a_broken_batch_file_is_listed_with_its_error(server: ui.UiServer, home: Path) -> None:
     """A batch that cannot be parsed is still a row: "vanished" would read worse."""
 

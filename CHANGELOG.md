@@ -4,6 +4,20 @@ All notable changes to this project are documented here.
 Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 Versioning: [Semantic Versioning](https://semver.org/).
 
+## [0.20.4] - 2026-12-14
+
+### Fixed — 界面还有三处"能做事但没入口 / 状态说不清"
+
+0.20.0 那条链路是通的，但界面没把入口摆出来，用户只能看着：
+
+- **未认领区的行没有入口**：只有 DOI / 标题 / 时间。`/doc/<slug>` 与"打开文件夹"其实
+  早就按「库 → 未认领区 → 旧目录」定位（`ui.find_capture`），只是没有链接指向它。
+  现在每行都有 **阅读 / 打开文件夹**（没有 md 时如实显示「无 md」）。
+- **`known` 行显示成「无 md」**：`known` 是"有题录、正文还没抓"，`partial` 才是"抓了但没转成
+  md"——两种状态下一步动作完全不同。现在前者显示 **未抓正文**。
+- **清理页不说自己不管哪里**：它只处理 0.19.23 之前的旧目录。页面现在写清：文献库归
+  `wensu library`，未认领区归 `wensu library pending --clear`，都不在这个页面删除。
+
 ## [0.20.3] - 2026-12-14
 
 ### Fixed — 检索历史把 UTC 时间摆在本地日期旁边
@@ -6707,7 +6721,6 @@ accepted now fail loudly.
 - ADRs 0001-0004: microkernel, read-only, native bridge, risk stop.
 - JSON schemas for records and MCP tools.
 - CNKI channel manifest (site version 2026.10), implementation pending.
-
 
 
 
