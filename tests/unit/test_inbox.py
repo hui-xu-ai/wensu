@@ -33,6 +33,19 @@ def test_a_fetch_is_stored_under_its_day_and_read_back(tmp_path: Path) -> None:
     assert payload["meta"]["channel"] == "webofscience"
 
 
+def test_the_grouped_day_and_the_shown_time_come_from_the_same_clock(tmp_path: Path) -> None:
+    """日期分组与行内时间必须是同一个时区：UTC 时间配本地日期每天都在差 8 小时。"""
+
+    from datetime import datetime
+
+    stored = inbox.save(RECORDS, {"query": "q"}, home=tmp_path)
+    created = datetime.fromisoformat(str(inbox.entries(home=tmp_path)[0]["created_at"]))
+
+    assert created.utcoffset() is not None, "created_at 必须带时区偏移"
+    assert created.strftime("%Y-%m-%d") == stored["day"], (created, stored["day"])
+    assert created.utcoffset() == datetime.now().astimezone().utcoffset()
+
+
 def test_latest_is_the_newest_fetch(tmp_path: Path) -> None:
     """两次立刻保存也必须是确定的顺序：id 里带进程内序号，不靠时钟（0.20.1）。"""
 

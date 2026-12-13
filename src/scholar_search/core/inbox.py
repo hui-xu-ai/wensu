@@ -44,10 +44,6 @@ def _root(home: Path | None = None) -> Path:
     return (home or app_home()) / INBOX_DIR
 
 
-def _today() -> str:
-    return datetime.now().strftime("%Y-%m-%d")
-
-
 def root(home: Path | None = None) -> Path:
     return _root(home)
 
@@ -57,7 +53,12 @@ def save(
 ) -> dict[str, Any]:
     """Store one fetch. Answers the id the caller passes to `records_select`."""
 
-    day = _today()
+    # The day a user sees and the time a user reads must come from the same clock. Storing UTC
+    # while grouping by the local date put a 00:14 fetch in the "2026-12-14" group with a
+    # "16:14" time beside it (measured 2026-12-14, UTC+8). Local time with an explicit offset
+    # keeps both coherent and still says which zone wrote it.
+    created = datetime.now().astimezone()
+    day = created.strftime("%Y-%m-%d")
     directory = _root(home) / day
     directory.mkdir(parents=True, exist_ok=True)
     stamp = f"{datetime.now(timezone.utc):%Y%m%d%H%M%S%f}"
@@ -66,7 +67,7 @@ def save(
         "schemaVersion": SCHEMA_VERSION,
         "records_id": records_id,
         "day": day,
-        "created_at": datetime.now(timezone.utc).isoformat(timespec="seconds"),
+        "created_at": created.isoformat(timespec="seconds"),
         "meta": meta,
         "records": records,
     }

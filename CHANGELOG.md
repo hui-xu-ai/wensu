@@ -4,6 +4,16 @@ All notable changes to this project are documented here.
 Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 Versioning: [Semantic Versioning](https://semver.org/).
 
+## [0.20.3] - 2026-12-14
+
+### Fixed — 检索历史把 UTC 时间摆在本地日期旁边
+
+inbox 的日期目录用的是**本地**日期，而 `created_at` 存的是 **UTC**，界面按 `[11:19]` 直接截取显示。
+结果：00:14 抓的一批落在「2026-12-14」这一组里，行内时间却写着「16:14:31」——对本地读者整体差 8 小时。
+
+现在 `created_at` 写本地时间并带偏移（`2026-12-14T00:14:31+08:00`），目录、分组、行内时间同源同钟，
+同时仍然看得出是哪个时区写的。旧条目照旧可读（只是显示的还是它当时写的 UTC）。
+
 ## [0.20.2] - 2026-12-14
 
 ### Fixed — 只有一条命中时 `wos_fetch` 必然超时（站点明明给了结果）
@@ -6697,7 +6707,6 @@ accepted now fail loudly.
 - ADRs 0001-0004: microkernel, read-only, native bridge, risk stop.
 - JSON schemas for records and MCP tools.
 - CNKI channel manifest (site version 2026.10), implementation pending.
-
 
 
 
