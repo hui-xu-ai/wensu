@@ -228,6 +228,37 @@ def build_parser() -> argparse.ArgumentParser:
     ui_cmd.add_argument("--port", type=int, default=None, help="listen port (default 19872)")
     ui_cmd.add_argument("--no-open", action="store_true", help="do not open the browser")
 
+    library_cmd = sub.add_parser(
+        "library",
+        help="create, inspect, back up and migrate the local paper library",
+        description=(
+            "A library is one directory: papers/<DOI>/ holds the captured page (page.mhtml, "
+            "assets/) and its derived md/, .db/library.db holds the index, wiki/ holds the pages "
+            "the calling AI writes. Paths inside the library are relative, so the whole "
+            "directory can be copied elsewhere and re-pointed with one setting (ADR 0043)."
+        ),
+    )
+    library_sub = library_cmd.add_subparsers(dest="library_command", required=True)
+    _library_parsers: dict[str, argparse.ArgumentParser] = {}
+    for _name, _help in (
+        ("init", "create the index and papers/ + wiki/"),
+        ("status", "show the library root and verify every row still resolves"),
+        ("list", "print the papers the index holds"),
+    ):
+        _library_parsers[_name] = library_sub.add_parser(_name, help=_help)
+        _library_parsers[_name].add_argument(
+            "--root", default=None, help="library root (default: libraryRoot)"
+        )
+    _library_parsers["list"].add_argument("--limit", type=int, default=50)
+    _migrate = library_sub.add_parser(
+        "migrate", help="copy the library to a new root, then verify it"
+    )
+    _migrate.add_argument("--root", default=None, help="current library root")
+    _migrate.add_argument("--to", required=True, help="new root; must be absent or empty")
+    _backup = library_sub.add_parser("backup", help="write a VACUUM INTO snapshot of the index")
+    _backup.add_argument("--root", default=None, help="library root")
+    _backup.add_argument("--out", required=True, help="destination file")
+
     return parser
 
 
@@ -296,6 +327,64 @@ def main(argv: Sequence[str] | None = None) -> int:
             f"source    : {current.source_file}"
         )
         return 0
+
+    if args.command == "library":
+        from . import settings as settings_module
+        from .core import librarydb
+
+        configured = args.root or settings_module.load().settings.library_root
+        root = Path(configured).expanduser() if configured else config.app_home() / "library"
+
+        if args.library_command == "init":
+            print(f"library : {root}\nindex   : {librarydb.init(root)}")
+            return 0
+
+        if args.library_command == "migrate":
+            target = Path(args.to).expanduser()
+            try:
+                report = librarydb.migrate(root, target)
+            except librarydb.LibraryError as error:
+                print(f"migration refused: {error}", file=sys.stderr)
+                return 1
+            settings_module.save({"libraryRoot": str(target)})
+            print(
+                f"papers   : {report['papers']}\n"
+                f"new root : {report['target']}\n"
+                f"snapshot : {report['snapshot']}\n"
+                f"libraryRoot now points at the new root; the old one is kept at {root}"
+            )
+            return 0
+
+        if args.library_command == "backup":
+            try:
+                print(str(librarydb.backup(root, Path(args.out).expanduser())))
+            except librarydb.LibraryError as error:
+                print(f"backup failed: {error}", file=sys.stderr)
+                return 1
+            return 0
+
+        if not librarydb.db_path(root).is_file():
+            print(f"no library at {root}", file=sys.stderr)
+            print("create it with: wensu library init", file=sys.stderr)
+            return 1
+
+        with librarydb.open_db(root) as connection:
+            if args.library_command == "status":
+                report = librarydb.check(connection, root)
+                print(
+                    f"root     : {report['root']}\n"
+                    f"papers   : {report['papers']}\n"
+                    f"missing  : {len(report['missing'])}"
+                )
+                for doi in report["missing"][:10]:
+                    print(f"  - {doi}")
+                return 0 if not report["missing"] else 1
+            for paper in librarydb.list_papers(connection, limit=args.limit):
+                year = paper["year"] or "----"
+                journal = paper["journal"] or "-"
+                title = paper["title"] or "(no bib metadata)"
+                print(f"{year}  {journal:<24}  {paper['doi']}  {title}  [{paper['status']}]")
+            return 0
 
     if args.command == "reset":
         if not args.confirm:
