@@ -43,17 +43,14 @@ Get-ChildItem <目录> -Filter *.html     # 或 *.mhtml
 
 ### 2. 转换
 
-**优先用工具，不要开 shell**（2026-11-24 实测：shell 的授权预置失败过一次，整条链路在白抓页面之后断掉）：
+**`page_read` 已经把转换做完了，不用再调第二个工具**（2026-12-13 起，ADR 0045）：
+它的返回体里带 `md`（`page_md` / `index_json` / `coverage` / `warnings`）与 `md_error`。
+以前那一步 `page2md(mhtml_path=…)` 已下线——再调它会报"没有这个工具"。
 
-```
-page2md(mhtml_path="<page_read 或 snapshot 返回的 mhtml_path>", out_dir="<可选>")
-```
-
-它跑在 MCP 服务进程里，**0 额度**，返回 `page_md` / `index_json` / `engine` / `warnings`。
-只有在没有 MCP 工具可用时，才用命令行等价物：
+只有手工处理**不在库里的**已存页面（例如别人给的 mhtml）时，才用命令行：
 
 ```powershell
-wensu page2md --in "<页面>.html" --out "%LOCALAPPDATA%\scholar-search\pages\<slug>"
+wensu page2md --in "<页面>.html" --out "<输出目录>"
 ```
 
 输出目录里：
@@ -87,7 +84,8 @@ wensu page2md --in "<页面>.html" --out "%LOCALAPPDATA%\scholar-search\pages\<s
   1. 请用户在那个浏览器窗口里过验证（一次点击），**不要自己重试 `page_read`** —— 再调一次会把
      标签页带回验证页（2026-11-24 实测，报告 D1/D2）；
   2. 用户确认后调 `snapshot`（0 额度）抓当前页；
-  3. 再 `page2md` 转 Markdown。
+  3. 用返回的 `posted` 路径；需要 Markdown 时用命令行 `wensu page2md --in <页面> --out <目录>`
+     （`snapshot` 不像 `page_read` 那样自动转换）。
 - `snapshot` 的返回里若出现 `status: "blocked"` 或 `code: "RISK_CAPTCHA"`，说明当前标签页
   正显示验证码或人机验证：**存下来的是验证页，不是论文**。此时：
   1. **不要重试**、不要刷新、不要点页面上的任何东西（ADR 0004：遇风控即停）；
@@ -161,7 +159,7 @@ Off by default: the extension needs the `debugger` permission for it.
 is `false`, `full_text_reason` says why — `paywall`, `pdf_only`, `abstract_only`,
 `doi_not_found`, `unsupported_site` or `blocked` — and **none of those is proof that this
 browser lacks institutional access**. `status` keeps its older meanings:
- * `ok` — `mhtml_path` holds the article; call `page2md` with it;
+ * `ok` — `mhtml_path` holds the article and `md` already points at its Markdown;
 * `no_html` — the page holds no article body; `reason` narrows it (`paywall`,
   `abstract_only`, `pdf_only`, `doi_not_found`), and `pdf_url` may offer the PDF route;
 * `unsupported_site` — the DOI belongs to a publisher this build does not visit

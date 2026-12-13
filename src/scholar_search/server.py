@@ -471,14 +471,21 @@ class StrictFastMCP(FastMCP):
     it leaves the schema lying, and declaring it in `list_tools` without enforcing it
     leaves the claim untested. The accepted keys come from the tool's own schema, so
     nothing here has to be kept in sync by hand.
+
+    `home` is the home whose `settings.json` decides which tools are switched on. It has to be
+    the *service's* home: reading the default home here meant a test (or a second profile) saw
+    the tool list of whatever this machine happened to configure (2026-12-13, found when
+    `page2md` was retired and the suite still filtered by the developer's own settings).
     """
+
+    home: Path | None = None
 
     async def list_tools(self) -> list[Any]:
         tools = await super().list_tools()
         # The whitelist is applied here, in the one place both `tools/list` and
         # `call_tool` read from: a tool the user switched off disappears from the schema
         # and stops being callable, so it also stops costing prefix tokens (0.18.0).
-        allowed = enabled_tool_names()
+        allowed = enabled_tool_names(self.home)
         if allowed is not None:
             tools = [tool for tool in tools if tool.name in allowed]
         for tool in tools:
@@ -491,7 +498,7 @@ class StrictFastMCP(FastMCP):
         # Hiding a tool in `list_tools` is not enough: this SDK resolves the handler from
         # its own registry, so a caller that already knows the name (an older client, a
         # cached schema) would still execute a tool the user switched off.
-        permitted = enabled_tool_names()
+        permitted = enabled_tool_names(self.home)
         if permitted is not None and name not in permitted:
             raise ValueError(f"tool '{name}' is switched off in settings.json (mcpTools)")
         tools = {tool.name: tool for tool in await self.list_tools()}
@@ -515,6 +522,7 @@ def build_server(service: ScholarService) -> FastMCP:
     # components answering the same question. The field lives on the inner Server.
     mcp = StrictFastMCP("wensu")
     mcp._mcp_server.version = __version__
+    mcp.home = service.home
 
     def search(
         query: str,
@@ -974,23 +982,53 @@ def build_server(service: ScholarService) -> FastMCP:
             return _payload(error)
 
     @mcp.tool()
-    def page2md(mhtml_path: str, out_dir: str = "") -> dict[str, Any]:
-        """Turn a page saved by `page_read` or `snapshot` into Markdown an agent can read.
+    def library(
+        action: Literal["list", "pending", "claim"],
+        dois: list[str] | None = None,
+        limit: int = 50,
+    ) -> dict[str, Any]:
+        """Maintain the local paper library and its unclaimed area.
 
-        Runs **inside the server**: no command line, no permission to provision, **0
-        quota**. `out_dir` defaults to `md/` beside the saved page.
+        The library is one directory (ADR 0043): `papers/<DOI>/` holds captures that have bib
+        metadata, `.db/library.db` holds the index, `wiki/` holds the notes an AI writes. A
+        capture whose DOI has **no bib metadata** never enters it — it waits in the unclaimed
+        area instead (ADR 0045), and this tool is how that backlog is handled.
 
-        Answers `page_md` (full text with headings, tables and formulae), `index_json` (the
-        paper as a map: per-section points, key sentences, and each number with the sentence
-        it came from), plus `engine`, `math_engine` and `warnings`. Truncated references are
-        kept out of the Markdown and written to `references.csv` next to it — `references_csv`
-        is that path and `references` the row count; open it only when a citation is needed.
-        Read `warnings` first —
-        they name the places where fidelity was lost (formulae that did not convert, images
-        that were missing), which is what should trigger "open the PDF" advice.
+        * `action="list"` — what the library holds. Each record carries title / year / journal /
+          impact factor / status (`known` = metadata only, not captured yet; `ok` = captured;
+          `partial` = captured but the Markdown conversion was incomplete).
+        * `action="pending"` — what is waiting to be claimed. Title here is the *page* title, not
+          bibliographic data, and exists only so a human can recognise the paper.
+        * `action="claim"` — move the named DOIs into the library. Requires the user's approval:
+          claiming fetches bib metadata for DOIs the library does not know (a Web of Science
+          lookup, which costs quota). DOIs whose lookup finds nothing stay unclaimed.
+
+        Use `pending` **once, at the end of a task** — asking the user after every capture is
+        exactly what the two-store design exists to avoid.
         """
 
-        return service.page2md(mhtml_path=mhtml_path, out_dir=out_dir)
+        if action == "pending":
+            return service.library_pending()
+        if action == "list":
+            return service.library_list(limit=max(1, min(limit, 200)))
+        if not dois:
+            raise ValueError("claim needs `dois`: the specific papers the user approved")
+        lookups: list[dict[str, Any]] = []
+        for doi in dois:
+            if service.library_has_bib(doi):
+                continue
+            fetched = _fetch("webofscience", f'DO=("{doi}")', None, None, None)
+            lookups.append(
+                {
+                    "doi": doi,
+                    "status": fetched.get("status"),
+                    "fetched": fetched.get("fetched"),
+                    "quota_charged": fetched.get("quota_charged"),
+                }
+            )
+        result = service.library_claim(dois)
+        result["bib_lookups"] = lookups
+        return result
 
     def _fetch(
         channel: str,
@@ -1056,6 +1094,9 @@ def build_server(service: ScholarService) -> FastMCP:
             "abstracts_present": f"{abstracts}/{len(records)}",
             "query": query,
         }
+        # ADR 0044 修订 2：题录随检索就进库（`known` = 有题录、未抓），抓正文时再补抓取列。
+        # CNKI 没有 bib，题录只在内核里用，不入库（§10.2）。
+        metadata_rows = service.remember_bib(records) if channel == "webofscience" else 0
         stored = batches.save(records, meta)
         # 导出路径同样会先点站点排序再导出（顺序实测与页面一致），所以两种模式都算"站点排序已生效"；
         # 抓取路径的 order 是站点排序，导出路径的 order 也是——只是实现不同。
@@ -1067,6 +1108,7 @@ def build_server(service: ScholarService) -> FastMCP:
             "fetched": len(records),
             "total": page.total,
             "meta": meta,
+            "library_metadata": metadata_rows,
             "order_applied": site_order,
             "order_source": (
                 ("site-export" if mode == "export" else "site-capture") if site_order else "none"

@@ -1,10 +1,11 @@
-"""The last link of "read the paper" must not depend on a shell.
+"""The last link of "read the paper" must not depend on a shell — and must not be a second call.
 
 `page2md` shipped as a command line only, so a session whose shell could not be provisioned
-lost the whole chain *after* the page had been captured — and the failure looked like the
-plugin demanding full access (2026-11-24 report, D3 + D7). It is now a tool that runs inside
-the server, which this file pins: reachable without a shell, honest about a missing file, and
-present in the server's tool list.
+lost the whole chain *after* the page had been captured (2026-11-24 report, D3 + D7). It then
+became a tool of its own, which turned out to be the wrong shape: the caller could skip it, or
+point it at a directory outside the library, and either way nothing recorded that the paper had
+been read (§12.4). Since 0.19.23 the conversion runs *inside* `page_read`, so the converter is
+still reachable in-process — it just no longer owns a tool slot.
 """
 
 from __future__ import annotations
@@ -75,7 +76,15 @@ def test_something_that_is_not_a_page_is_refused(tmp_path: Path) -> None:
         build_service().page2md(mhtml_path=str(other))
 
 
-def test_the_server_offers_page2md() -> None:
-    tools = asyncio.run(build_server(build_service()).list_tools())
+def test_the_server_no_longer_offers_page2md(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Conversion belongs to `page_read`; `page2md` must not cost a tool slot any more."""
 
-    assert "page2md" in {tool.name for tool in tools}
+    monkeypatch.setenv("SCHOLAR_SEARCH_HOME", str(tmp_path))
+    service = build_service()
+    tools = asyncio.run(build_server(service).list_tools())
+
+    names = {tool.name for tool in tools}
+    assert "page2md" not in names
+    assert "library" in names, "the maintenance tool has to be reachable"

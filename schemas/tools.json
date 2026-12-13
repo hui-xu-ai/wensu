@@ -170,30 +170,50 @@
       }
     },
     {
-      "name": "page2md",
-      "description": "Turn a page saved by `page_read` or `snapshot` into Markdown an agent can read.\n\nRuns **inside the server**: no command line, no permission to provision, **0\nquota**. `out_dir` defaults to `md/` beside the saved page.\n\nAnswers `page_md` (full text with headings, tables and formulae), `index_json` (the\npaper as a map: per-section points, key sentences, and each number with the sentence\nit came from), plus `engine`, `math_engine` and `warnings`. Truncated references are\nkept out of the Markdown and written to `references.csv` next to it — `references_csv`\nis that path and `references` the row count; open it only when a citation is needed.\nRead `warnings` first —\nthey name the places where fidelity was lost (formulae that did not convert, images\nthat were missing), which is what should trigger \"open the PDF\" advice.",
+      "name": "library",
+      "description": "Maintain the local paper library and its unclaimed area.\n\nThe library is one directory (ADR 0043): `papers/<DOI>/` holds captures that have bib\nmetadata, `.db/library.db` holds the index, `wiki/` holds the notes an AI writes. A\ncapture whose DOI has **no bib metadata** never enters it — it waits in the unclaimed\narea instead (ADR 0045), and this tool is how that backlog is handled.\n\n* `action=\"list\"` — what the library holds. Each record carries title / year / journal /\n  impact factor / status (`known` = metadata only, not captured yet; `ok` = captured;\n  `partial` = captured but the Markdown conversion was incomplete).\n* `action=\"pending\"` — what is waiting to be claimed. Title here is the *page* title, not\n  bibliographic data, and exists only so a human can recognise the paper.\n* `action=\"claim\"` — move the named DOIs into the library. Requires the user's approval:\n  claiming fetches bib metadata for DOIs the library does not know (a Web of Science\n  lookup, which costs quota). DOIs whose lookup finds nothing stay unclaimed.\n\nUse `pending` **once, at the end of a task** — asking the user after every capture is\nexactly what the two-store design exists to avoid.",
       "inputSchema": {
         "properties": {
-          "mhtml_path": {
-            "title": "Mhtml Path",
+          "action": {
+            "enum": [
+              "list",
+              "pending",
+              "claim"
+            ],
+            "title": "Action",
             "type": "string"
           },
-          "out_dir": {
-            "default": "",
-            "title": "Out Dir",
-            "type": "string"
+          "dois": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Dois"
+          },
+          "limit": {
+            "default": 50,
+            "title": "Limit",
+            "type": "integer"
           }
         },
         "required": [
-          "mhtml_path"
+          "action"
         ],
-        "title": "page2mdArguments",
+        "title": "libraryArguments",
         "type": "object",
         "additionalProperties": false
       },
       "outputSchema": {
         "additionalProperties": true,
-        "title": "page2mdDictOutput",
+        "title": "libraryDictOutput",
         "type": "object"
       }
     },

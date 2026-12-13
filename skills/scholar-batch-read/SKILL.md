@@ -55,7 +55,7 @@ warm_up(targets: ["10.1007/s10853-...", "10.1016/j.cej....", "10.1002/adma...."]
 | `stage` | 判断卡在哪：`wall`＝验证，`identity`＝抓错页，`capture`＝抓到但非全文，`navigate`＝没打开 |
 | `full_text_reason` | `paywall`/`pdf_only`/`abstract_only`/`no_body` —— 这是**页面事实**，不要替用户推断"没有订阅" |
 
-**`terminal == "ok"` 时立刻外移**：把 `mhtml_path` 与 `capture_sha256` 交给一个子代理（`subagent`），让它调 `page2md(mhtml_path=...)` 并做阅读/摘录。主流程**不要等它**，继续下一条。子代理回报里必须带 `capture_sha256`，便于回查"这份 Markdown 出自哪次捕获"。
+**`terminal == "ok"` 时立刻外移**：把 `md.page_md`（`page_read` 已经转好）与 `capture_sha256` 交给一个子代理（`subagent`），让它做阅读/摘录。主流程**不要等它**，继续下一条。子代理回报里必须带 `capture_sha256`，便于回查"这份 Markdown 出自哪次捕获"。
 
 ### 4. 遇验证墙
 

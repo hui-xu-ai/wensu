@@ -191,46 +191,87 @@ def test_status_is_limited_to_the_three_known_values(tmp_path: Path) -> None:
     root = tmp_path / "lib"
     librarydb.init(root)
 
-    with (
-        librarydb.open_db(root) as connection,
-        pytest.raises(librarydb.LibraryError),
-    ):
-        librarydb.upsert_paper(
-            connection,
-            {
-                "doi": "10.1/bad",
-                "slug": "10.1_bad",
-                "rel_dir": "papers/10.1_bad",
-                "title": "",
-                "status": "failed",
-            },
-        )
+    for rejected in ("metadata_missing", "failed"):
+        with (
+            librarydb.open_db(root) as connection,
+            pytest.raises(librarydb.LibraryError),
+        ):
+            librarydb.upsert_paper(
+                connection,
+                {
+                    "doi": "10.1/bad",
+                    "slug": "10.1_bad",
+                    "rel_dir": "papers/10.1_bad",
+                    "title": "",
+                    "status": rejected,
+                },
+            )
 
 
-def test_a_paper_without_bib_metadata_keeps_the_metadata_columns_empty(tmp_path: Path) -> None:
-    """ADR 0044：没有 bib 就只有 `metadata_missing`，不许从正文里补题录。"""
+def test_a_bib_row_holds_metadata_before_the_paper_is_captured(tmp_path: Path) -> None:
+    """`wos_fetch` 写题录、`page_read` 写抓取：两套列分开写，谁也不覆盖谁（ADR 0044 修订 2）。"""
 
     root = tmp_path / "lib"
     librarydb.init(root)
 
     with librarydb.open_db(root) as connection:
-        librarydb.upsert_paper(
+        librarydb.upsert_bib(
             connection,
             {
-                "doi": "10.1/nobib",
-                "slug": "10.1_nobib",
-                "rel_dir": "papers/10.1_nobib",
-                "title": "",
-                "status": "metadata_missing",
+                "doi": "10.1002/adma.1",
+                "slug": "10.1002_adma.1",
+                "title": "T",
+                "year": 2024,
+                "journal": "Advanced Materials",
+                "impact_factor": 27.4,
+                "bib_key": "Perera2024",
+                "bib_source": "savedrecs (51).bib",
             },
         )
-        paper = librarydb.get_paper(connection, "10.1/nobib")
+        known = librarydb.get_paper(connection, "10.1002/adma.1")
+        assert known is not None
+        assert known["status"] == "known"
+        assert known["rel_dir"] is None
+        assert known["has_md"] == 0
+        assert librarydb.check(connection, root)["missing"] == [], "没抓的行不该算缺文件"
 
-    assert paper is not None
-    assert paper["status"] == "metadata_missing"
-    assert paper["title"] == ""
-    assert paper["journal"] is None
-    assert paper["impact_factor"] is None
+        librarydb.attach_capture(
+            connection,
+            "10.1002/adma.1",
+            rel_dir="papers/10.1002_adma.1",
+            captured_at="2026-12-13T10:00:00+00:00",
+            capture_sha256="abc",
+            has_md=True,
+        )
+        captured = librarydb.get_paper(connection, "10.1002/adma.1")
+
+    assert captured is not None
+    assert captured["status"] == "ok"
+    assert captured["rel_dir"] == "papers/10.1002_adma.1"
+    assert captured["has_md"] == 1
+    assert captured["title"] == "T", "抓取不许覆盖题录"
+    assert captured["journal"] == "Advanced Materials"
+    assert captured["impact_factor"] == 27.4
+
+
+def test_attach_capture_refuses_a_doi_the_library_does_not_know(tmp_path: Path) -> None:
+    """没有 bib 的抓取不进文献库（ADR 0045）：先去未认领区，认领之后才有行。"""
+
+    root = tmp_path / "lib"
+    librarydb.init(root)
+
+    with (
+        librarydb.open_db(root) as connection,
+        pytest.raises(librarydb.LibraryError),
+    ):
+        librarydb.attach_capture(
+            connection,
+            "10.1/unknown",
+            rel_dir="papers/10.1_unknown",
+            captured_at="2026-12-13T10:00:00+00:00",
+            capture_sha256="abc",
+            has_md=True,
+        )
 
 
 def test_doi_aliases_resolve_to_the_same_paper(tmp_path: Path) -> None:

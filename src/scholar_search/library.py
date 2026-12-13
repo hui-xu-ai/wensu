@@ -75,6 +75,24 @@ def pages_root(home: Path | None = None) -> Path:
     return base / "pages"
 
 
+def library_root(home: Path | None = None) -> Path:
+    """The library root (ADR 0043): the directory holding `papers/`, `.db/` and `wiki/`.
+
+    `settings.libraryRoot` names this root since ADR 0043; when it is unset the library lives at
+    `<home>/library`. `pages_root()` above keeps its old meaning (the pre-0043 capture directory)
+    only so the GUI can still show and prune what earlier builds left behind.
+    """
+
+    base = home or app_home()
+    try:
+        configured = settings.load(base).settings.library_root
+    except OSError:
+        configured = ""
+    if configured:
+        return Path(configured).expanduser()
+    return base / "library"
+
+
 def _directory_bytes(path: Path) -> int:
     total = 0
     for entry in path.rglob("*"):

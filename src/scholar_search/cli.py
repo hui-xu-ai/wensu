@@ -244,12 +244,18 @@ def build_parser() -> argparse.ArgumentParser:
         ("init", "create the index and papers/ + wiki/"),
         ("status", "show the library root and verify every row still resolves"),
         ("list", "print the papers the index holds"),
+        ("pending", "list (or clear) captures that are waiting to be claimed"),
+        ("claim", "move unclaimed captures into the library (bib metadata first)"),
     ):
         _library_parsers[_name] = library_sub.add_parser(_name, help=_help)
         _library_parsers[_name].add_argument(
             "--root", default=None, help="library root (default: libraryRoot)"
         )
     _library_parsers["list"].add_argument("--limit", type=int, default=50)
+    _library_parsers["pending"].add_argument(
+        "--clear", action="store_true", help="delete every unclaimed capture (asks nothing twice)"
+    )
+    _library_parsers["claim"].add_argument("dois", nargs="+", help="DOIs to claim")
     _migrate = library_sub.add_parser(
         "migrate", help="copy the library to a new root, then verify it"
     )
@@ -330,7 +336,7 @@ def main(argv: Sequence[str] | None = None) -> int:
 
     if args.command == "library":
         from . import settings as settings_module
-        from .core import librarydb
+        from .core import librarydb, pending
 
         configured = args.root or settings_module.load().settings.library_root
         root = Path(configured).expanduser() if configured else config.app_home() / "library"
@@ -361,6 +367,42 @@ def main(argv: Sequence[str] | None = None) -> int:
             except librarydb.LibraryError as error:
                 print(f"backup failed: {error}", file=sys.stderr)
                 return 1
+            return 0
+
+        if args.library_command == "pending":
+            base = config.app_home()
+            if args.clear:
+                try:
+                    removed = pending.clear(base, confirm=True)
+                except pending.PendingError as error:
+                    print(f"clear refused: {error}", file=sys.stderr)
+                    return 1
+                print(f"removed {removed['removed']} item(s), {removed['bytes']} bytes")
+                return 0
+            items = pending.items(base)
+            print(f"root  : {pending.root(base)}\nwaiting: {len(items)}")
+            for item in items:
+                title = item["page_title"] or "(no page title)"
+                mark = "md" if item["has_md"] else "--"
+                print(f"  [{mark}] {item['doi'] or '(no doi)'}  {title}  {item['captured_at']}")
+            if items:
+                print(
+                    "\nclaim with: wensu library claim <doi>…  "
+                    "(missing bib metadata is listed, not guessed)"
+                )
+            return 0
+
+        if args.library_command == "claim":
+            from .bootstrap import build_service
+
+            result = build_service().library_claim(args.dois)
+            for entry in result["claimed"]:
+                print(f"claimed  {entry['doi']}  ->  {entry['rel_dir']}  [{entry['status']}]")
+            for doi in result["missing_metadata"]:
+                print(f'no bib   {doi}  — fetch it first: wensu search "DO=(\\"{doi}\\")"')
+            for entry in result["skipped"]:
+                print(f"skipped  {entry['doi']}  ({entry['reason']})")
+            print(f"unclaimed remaining: {result['unclaimed_remaining']}")
             return 0
 
         if not librarydb.db_path(root).is_file():

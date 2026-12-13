@@ -12,19 +12,20 @@ import json
 import math
 import os
 import re
+import sqlite3
 import time
 import uuid
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from contextlib import AbstractContextManager, suppress
 from dataclasses import dataclass, replace
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any, ClassVar, Literal, NamedTuple
 from urllib.parse import urlparse
 
 from .. import __version__, library
 from ..adapters.bridge import BridgeAdapter
-from . import config
+from . import config, librarydb, pending
 from .cache import Cache
 from .contracts import (
     Action,
@@ -143,7 +144,10 @@ def _page_next(probe: dict[str, Any]) -> str:
     status = probe.get("status")
     reason = probe.get("reason")
     if status == "ok":
-        return "call `page2md` with this `mhtml_path` (0 quota, runs inside the server)"
+        return (
+            "the page was converted as part of this read: read `md.page_md` (see `md.coverage` "
+            "and `md.warnings` before quoting numbers). `page2md` is no longer a separate tool."
+        )
     if status == "blocked":
         return (
             "the publisher challenged this browser and the tab is already on it: ask the user to "
@@ -2398,6 +2402,16 @@ class ScholarService:
                 "fulltext_url": fulltext_declared or None,
                 "next": _page_next(probe),
             }
+            # ADR 0045: one call does capture + convert + bookkeeping. `md` / `library` / `pending`
+            # tell the caller where the paper went without it having to ask a second tool.
+            result.update(
+                self._record_capture(
+                    published,
+                    identifier,
+                    capture_sha256,
+                    str(result.get("title") or ""),
+                )
+            )
             if probe.get("status") == "ok":
                 self._page_cache_put(target, result)
             elif probe.get("reason") == "doi_not_found":
@@ -2838,21 +2852,257 @@ class ScholarService:
     def _publish_page(
         self, staged: Path, meta: dict[str, str], identifier: str
     ) -> tuple[Path, str]:
-        """Publish *one* capture under `pages/<doi-or-slug>/page.mhtml`, atomically.
+        """Publish *one* capture under `<store>/<slug>/page.mhtml`, atomically.
 
         The DOI is the article's identity, so it names the folder (`10.1021_jacs.6c13448`) and a
         later capture of the same article replaces that one file — one article, one file. The
         rename is atomic so a reader never sees half a capture, and the returned digest is what
         an answer and the cache quote when they say which bytes they describe.
+
+        Which store (ADR 0045): a capture whose bib the library already holds lands in
+        `papers/<slug>/`; anything else lands in the unclaimed area `pending/<slug>/`. The naming
+        rule is the same on both sides, so claiming later is a move, not a re-capture.
         """
 
-        target = (
-            library.pages_root(self._home_dir) / _page_slug_for(identifier, meta) / "page.mhtml"
-        )
+        slug = _page_slug_for(identifier, meta)
+        target = self._capture_dir(slug, identifier) / "page.mhtml"
         target.parent.mkdir(parents=True, exist_ok=True)
         digest = hashlib.sha256(staged.read_bytes()).hexdigest()
         os.replace(staged, target)
         return target, digest
+
+    def _claimed_doi(self, identifier: str) -> bool:
+        """Does the library already hold this paper's bib metadata?"""
+
+        doi = normalise_doi(identifier)
+        if doi is None:
+            return False
+        root = library.library_root(self._home_dir)
+        try:
+            with librarydb.open_db(root, create=False) as connection:
+                return librarydb.get_paper(connection, doi) is not None
+        except (librarydb.LibraryError, sqlite3.Error, OSError):
+            return False
+
+    def _capture_dir(self, slug: str, identifier: str) -> Path:
+        if self._claimed_doi(identifier):
+            return librarydb.papers_root(library.library_root(self._home_dir)) / slug
+        return pending.root(self._home_dir) / slug
+
+    def _record_capture(
+        self, published: Path, identifier: str, capture_sha256: str, title: str
+    ) -> dict[str, Any]:
+        """Convert the capture, then record it where it belongs (ADR 0043 / 0045).
+
+        Conversion is part of "read the paper", so it runs here instead of being left to a second
+        tool call the caller may forget. A conversion failure does not condemn the capture: the
+        source file is what cannot be re-made, so it stays and the answer says `md: null` with the
+        reason (ADR 0045 §风险).
+        """
+
+        slug = published.parent.name
+        md: dict[str, Any] | None = None
+        md_error = ""
+        try:
+            md = self.page2md(mhtml_path=str(published), out_dir=str(published.parent / "md"))
+        except (OSError, ValueError, KeyError) as error:
+            md_error = f"{type(error).__name__}: {error}"
+
+        doi = normalise_doi(identifier) or ""
+        captured_at = datetime.now(timezone.utc).isoformat(timespec="seconds")
+        has_md = md is not None
+        result: dict[str, Any] = {
+            "md": (
+                None
+                if md is None
+                else {
+                    "page_md": md.get("page_md"),
+                    "index_json": md.get("index_json"),
+                    "bytes_md": md.get("bytes_md"),
+                    "coverage": md.get("coverage"),
+                    "sections_total": md.get("sections_total"),
+                    "warnings": md.get("warnings") or [],
+                }
+            ),
+            "md_error": md_error or None,
+        }
+
+        if self._claimed_doi(identifier):
+            root = library.library_root(self._home_dir)
+            rel_dir = librarydb.relative_dir(slug)
+            status = "ok" if has_md else "partial"
+            with librarydb.open_db(root) as connection:
+                librarydb.attach_capture(
+                    connection,
+                    doi,
+                    rel_dir=rel_dir,
+                    captured_at=captured_at,
+                    capture_sha256=capture_sha256,
+                    has_md=has_md,
+                    status=status,
+                )
+            result.update(
+                {
+                    "library": {"root": str(root), "rel_dir": rel_dir, "status": status},
+                    "pending": False,
+                }
+            )
+            return result
+
+        pending.save(
+            self._home_dir,
+            slug,
+            {
+                "doi": doi,
+                "page_title": title,
+                "captured_at": captured_at,
+                "capture_sha256": capture_sha256,
+                "has_md": has_md,
+            },
+        )
+        result.update(
+            {
+                "library": None,
+                "pending": True,
+                "pending_path": str(published.parent),
+                "pending_total": pending.count(self._home_dir),
+                # Deliberately not a question at capture time (ADR 0045): a read must not stop the
+                # work to ask. The caller batches this at the end of the task.
+                "pending_hint": (
+                    "this capture is in the unclaimed area, not in the library. Do not ask the "
+                    "user now; before delivering, call library(action='pending') once and ask "
+                    "whether to claim these papers."
+                ),
+            }
+        )
+        return result
+
+    @property
+    def home(self) -> Path:
+        """Where this service keeps its documents: settings, the library, the unclaimed area."""
+
+        return self._home_dir
+
+    # ---- library maintenance (ADR 0043 / 0044 / 0045) --------------------------------------
+
+    def remember_bib(self, records: Sequence[Mapping[str, Any]]) -> int:
+        """Write the bib side of every fetched record that carries a DOI.
+
+        This is the *only* place metadata enters the library (ADR 0044). Records without a DOI
+        are skipped instead of being given a made-up identity: a row keyed by a guess is worse
+        than no row.
+        """
+
+        root = library.library_root(self._home_dir)
+        written = 0
+        with librarydb.open_db(root) as connection:
+            for record in records:
+                doi = normalise_doi(str(record.get("doi") or ""))
+                if doi is None:
+                    continue
+                authors = record.get("authors")
+                librarydb.upsert_bib(
+                    connection,
+                    {
+                        "doi": doi,
+                        "title": record.get("title") or "",
+                        "year": record.get("year"),
+                        "journal": record.get("source") or record.get("journal"),
+                        "issn": record.get("issn"),
+                        "impact_factor": record.get("impact_factor"),
+                        "jcr_quartile": record.get("jcr_quartile"),
+                        "authors": "; ".join(str(name) for name in authors)
+                        if isinstance(authors, list)
+                        else authors,
+                        "bib_key": record.get("bib_key"),
+                        "bib_source": record.get("bib_source"),
+                    },
+                )
+                written += 1
+        return written
+
+    def library_has_bib(self, doi: str) -> bool:
+        return self._claimed_doi(doi)
+
+    def library_pending(self) -> dict[str, Any]:
+        """The unclaimed list the caller batches into one question at the end of its task."""
+
+        items = pending.items(self._home_dir)
+        return {
+            "count": len(items),
+            "root": str(pending.root(self._home_dir)),
+            "items": items,
+            "hint": (
+                "Ask the user once, in one message, whether these should be claimed. Claiming "
+                "needs bib metadata: `library(action='claim', dois=[…])` fetches it (quota) and "
+                "moves the folders into the library."
+            ),
+        }
+
+    def library_list(self, *, limit: int = 50) -> dict[str, Any]:
+        root = library.library_root(self._home_dir)
+        if not librarydb.db_path(root).is_file():
+            return {"root": str(root), "papers": 0, "records": [], "unclaimed": 0}
+        with librarydb.open_db(root, create=False) as connection:
+            rows = librarydb.list_papers(connection, limit=limit)
+            report = librarydb.check(connection, root)
+        return {
+            "root": str(root),
+            "papers": report["papers"],
+            "missing_files": report["missing"],
+            "records": rows,
+            "unclaimed": pending.count(self._home_dir),
+        }
+
+    def library_claim(self, dois: Sequence[str]) -> dict[str, Any]:
+        """Move unclaimed captures into the library. Metadata must already be there.
+
+        The metadata lookup is deliberately *not* done here: fetching it costs quota, and the tool
+        layer is where quota is reported (and where the caller's approval is visible). This method
+        only does the part that must be all-or-nothing per paper.
+        """
+
+        root = library.library_root(self._home_dir)
+        claimed: list[dict[str, Any]] = []
+        skipped: list[dict[str, str]] = []
+        missing_metadata: list[str] = []
+        for raw in dois:
+            doi = normalise_doi(str(raw))
+            if doi is None:
+                skipped.append({"doi": str(raw), "reason": "not a DOI"})
+                continue
+            slug = librarydb.slug_for_doi(doi) or ""
+            item = pending.get(self._home_dir, slug)
+            if item is None:
+                skipped.append({"doi": doi, "reason": "not in the unclaimed area"})
+                continue
+            if not self._claimed_doi(doi):
+                missing_metadata.append(doi)
+                continue
+            try:
+                target = pending.claim(self._home_dir, slug, root)
+            except pending.PendingError as error:
+                skipped.append({"doi": doi, "reason": str(error)})
+                continue
+            status = "ok" if item.get("has_md") else "partial"
+            with librarydb.open_db(root) as connection:
+                librarydb.attach_capture(
+                    connection,
+                    doi,
+                    rel_dir=librarydb.relative_dir(slug),
+                    captured_at=str(item.get("captured_at") or ""),
+                    capture_sha256=str(item.get("capture_sha256") or ""),
+                    has_md=bool(item.get("has_md")),
+                    status=status,
+                )
+            claimed.append({"doi": doi, "rel_dir": librarydb.relative_dir(slug), "status": status})
+            _ = target
+        return {
+            "claimed": claimed,
+            "missing_metadata": missing_metadata,
+            "skipped": skipped,
+            "unclaimed_remaining": pending.count(self._home_dir),
+        }
 
     def page2md(self, *, mhtml_path: str, out_dir: str = "") -> dict[str, Any]:
         """Turn a saved article page into Markdown: local, free, and no shell involved.

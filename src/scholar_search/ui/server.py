@@ -59,7 +59,8 @@ TOOL_COSTS: tuple[tuple[str, str, int], ...] = (
     ("export", "题录导出 RIS / EndNote / CSV / Markdown", 319),
     ("warm_up", "每出版社开一个标签页，供人工过验证", 313),
     ("navigation_status", "查某次导航是否真发出（只读账本）", 299),
-    ("page2md", "已存页面转 Markdown + 结构索引", 287),
+    # 2026-12-13 复测：`page2md` 并入 `page_read`，换来的是文献库维护入口。
+    ("library", "文献库维护：清单、未认领、认领", 451),
     ("snapshot", "把当前打开的页面存成 MHTML", 227),
 )
 

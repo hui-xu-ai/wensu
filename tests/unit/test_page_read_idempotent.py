@@ -199,7 +199,12 @@ def test_a_cache_entry_from_the_future_is_not_served(tmp_path: Path) -> None:
 
 
 def test_the_capture_is_published_once_under_its_doi(tmp_path: Path) -> None:
-    """One article, one file: `pages/<doi>/page.mhtml`, and probing leaves nothing there."""
+    """One article, one file: `<store>/<slug>/page.mhtml`, and probing leaves nothing there.
+
+    Since ADR 0045 the store is `pending/` unless the library already holds the paper's bib
+    metadata. This test has no bib, so the capture belongs to the unclaimed area — the naming rule
+    is the point, not which of the two stores won.
+    """
 
     from test_page_read import build_service
 
@@ -211,7 +216,7 @@ def test_the_capture_is_published_once_under_its_doi(tmp_path: Path) -> None:
     published = Path(str(result["mhtml_path"]))
     assert published.name == "page.mhtml", published
     assert published.parent.name == "10.1016_j.cej.2023.145123", published
-    assert published.parent.parent.name == "pages", published
+    assert published.parent.parent.name == "pending", published
     assert str(result["capture_sha256"]) == hashlib.sha256(published.read_bytes()).hexdigest()
     # The published bytes exist once: nothing in the probe area is a copy of them.
     probe_dir = published.parent.parent / ".probe"

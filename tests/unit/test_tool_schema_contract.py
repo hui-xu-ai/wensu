@@ -69,7 +69,7 @@ def test_the_tool_surface_is_the_documented_one(schemas: dict[str, dict[str, Any
         "cnki_detail",
         "records_select",
         "page_read",
-        "page2md",
+        "library",
         "export",
         "status",
         "snapshot",

@@ -189,7 +189,7 @@ def test_a_url_only_read_stores_the_capture_under_the_page_s_doi(tmp_path: Path)
     assert answer["status"] == "ok", answer
     assert stored.parent.name == "10.1016_j.cej.2023.144222", stored
     assert stored.name == "page.mhtml"
-    assert "/pages/" in stored.as_posix(), stored
+    assert "/pending/" in stored.as_posix(), stored
 
 
 def test_the_identity_rules_keep_refusing_what_they_can_prove() -> None:

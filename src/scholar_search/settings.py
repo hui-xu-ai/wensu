@@ -60,7 +60,7 @@ MCP_TOOL_NAMES: tuple[str, ...] = (
     "warm_up",
     "navigation_status",
     "snapshot",
-    "page2md",
+    "library",
     "status",
 )
 
@@ -71,7 +71,7 @@ RECOMMENDED_TOOLS: tuple[str, ...] = (
     "cnki_detail",
     "records_select",
     "page_read",
-    "page2md",
+    "library",
 )
 
 FIGURE_MODES: tuple[str, ...] = ("cdp", "mhtml", "off")
@@ -185,6 +185,12 @@ def parse(payload: Mapping[str, Any]) -> tuple[Settings, list[str]]:
         if unknown:
             warnings.append(f"未知工具已忽略：{', '.join(sorted(unknown))}")
         tools = tuple(dict.fromkeys(known))
+        if "page2md" in raw_tools and "library" not in raw_tools:
+            # `page2md` 并入了 `page_read`（§12.4），`library` 是新的维护入口。老配置里两者都
+            # 不在：既不能把那句 "page2md" 当成未知工具吓人，也不能什么都不做——否则升级后
+            # 这个用户永远看不到文献库工具，却没有任何提示。
+            tools = tuple(dict.fromkeys([*tools, "library"]))
+            warnings.append("page2md 已并入 page_read，已自动启用 library 工具")
     else:
         warnings.append("mcpTools 必须是字符串数组，已回落到推荐集合")
         tools = DEFAULT.mcp_tools
@@ -302,4 +308,10 @@ def enabled_tool_names(home: Path | None = None) -> frozenset[str] | None:
     raw = load(home).raw.get("mcpTools")
     if not isinstance(raw, list) or not all(isinstance(name, str) for name in raw):
         return None
-    return frozenset(raw)
+    names = frozenset(raw)
+    if "page2md" in names and "library" not in names:
+        # 这是一个**旧版**写的文件：它列的 `page2md` 已经并入 `page_read`，而 `library` 那时还
+        # 不存在。不补这一行的话，升级后这个用户永远看不到文献库工具，也没有任何地方会告诉他
+        # （`parse()` 里的告警只在设置页读得到）。只补这一个、只在这个条件下补。
+        names = names | {"library"}
+    return names

@@ -68,6 +68,33 @@
 6. 保留 **`wensu bib import <file>`** 作为补救通道（子决策 C 的"不删"部分），
    它走的是同一个 upsert 函数，因此不引入第二套题录语义。
 
+## 修订 1（2026-12-13，用户口径）：补全是"问过才做"的动作
+
+初稿把"手输 DOI 后发现缺题录"写成用户自己的负担，太含糊。用户明确的口径是：
+
+- 主流程不变——bib 给 DOI 与题录，抓正文后一行就是完整的；
+- DOI 来自用户输入或 AI 其他渠道时，题录**可以**事后用 WOS 按 DOI（`DO=("…")`）检索补齐；
+- **但补齐不许自动发生**：花配额的动作由 AI 先问用户"这篇要不要补全题录并入文献库"，
+  用户同意才检索；`page_read` 内部绝不发起网络请求。
+
+落地形态：缺 bib 的抓取写 `status='metadata_missing'`，并在返回值里给一段可照做的
+`metadata_hint`（含那条 `DO=("…")` 检索式）；补齐命中同一行后 `status` 转 `ok`。
+这条路径是 `metadata_missing` 唯一的出口。
+
+## 修订 2（2026-12-13，ADR 0045 生效后）：题录缺失不再出现在文献库里
+
+ADR 0045 把"无 bib 的抓取"移出文献库（落未认领区），因此 `papers.status` 的取值集合随之改变，
+`metadata_missing` **不再是库内状态**：
+
+| status | 含义 | 由谁写 |
+|---|---|---|
+| `known` | 有 bib 题录、还没抓正文（`rel_dir` 为 NULL） | `wos_fetch` 的 bib 写入 |
+| `ok` | 已抓全文并转 md（`rel_dir` 有值、`has_md=1`） | 认领 / 主流程的抓取 |
+| `partial` | 抓到全文但转换不完整（`has_md=0`） | 抓取路径在转换失败时 |
+
+"题录只来自 bib"这条不变：`known` 行由 bib 创建，`upsert_bib` 只写题录列，抓取路径
+`attach_capture` 只写抓取列，两者互不收对方的键。
+
 ## 后果
 
 - `papers.status` 的取值集合固定为 `ok | metadata_missing | partial`（`failed` 不入库，

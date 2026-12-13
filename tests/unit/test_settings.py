@@ -93,3 +93,20 @@ def test_the_tool_names_match_the_published_schema() -> None:
     )
     assert set(settings.MCP_TOOL_NAMES) == set(published)
     assert set(settings.RECOMMENDED_TOOLS) <= set(published)
+
+
+def test_a_saved_page2md_is_replaced_by_the_library_tool() -> None:
+    """`page2md` 并入 `page_read` 后，老配置不能既看不到新工具又不给提示。"""
+
+    parsed, warnings = settings.parse({"mcpTools": ["wos_fetch", "page_read", "page2md"]})
+
+    assert "page2md" not in parsed.mcp_tools
+    assert "library" in parsed.mcp_tools
+    assert any("page2md" in warning for warning in warnings), warnings
+
+
+def test_a_config_that_never_had_page2md_is_left_alone() -> None:
+    parsed, warnings = settings.parse({"mcpTools": ["wos_fetch", "page_read"]})
+
+    assert parsed.mcp_tools == ("wos_fetch", "page_read")
+    assert warnings == []

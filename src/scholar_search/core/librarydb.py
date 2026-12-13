@@ -11,8 +11,9 @@
 * **库内只存相对路径**——`rel_dir` 是 `papers/<slug>`，读的时候 `root / rel`。所以任何进库的相对串
   都要过 :func:`validate_relative`：绝对路径、盘符、`..`、`.` 一律拒。少挡一个，库根就能被绕出去。
 * **根可换**——迁移是"拷目录 + 改一个设置"，不重写库；换根后必须能定位，由 :func:`check` 逐行验。
-* **题录只有一个来源**（ADR 0044）——本模块不认识 bib，也不从正文推题录；它只负责把 bib 侧
-  给定的字段存好，`status` 只允许 `ok | metadata_missing | partial`。
+* **题录只有一个来源**（ADR 0044）——本模块不认识 bib，也不从正文推题录；题录列与抓取列由
+  :func:`upsert_bib` / :func:`attach_capture` 两个函数**分别**写入，互不收对方的键。
+  `status` 只允许 `known`（有题录未抓）` | ok`（已抓全文）` | partial`（抓到但转换不全）。
 """
 
 from __future__ import annotations
@@ -33,7 +34,25 @@ DB_NAME = "library.db"
 PAPERS_DIR = "papers"
 WIKI_DIR = "wiki"
 
-STATUSES = ("ok", "metadata_missing", "partial")
+# ADR 0044 修订 2：无 bib 的抓取不再留在库里（ADR 0045 把它们放进未认领区），
+# 于是 `metadata_missing` 从库内状态里消失，取而代之的是"有题录、未抓"的 `known`。
+STATUSES = ("known", "ok", "partial")
+
+# Which columns each write path owns. Two disjoint sets, asserted at the call site: a抓取 path
+# that fills in a title is exactly how "题录只来自 bib" quietly stops being true.
+BIB_COLUMNS = (
+    "title",
+    "year",
+    "journal",
+    "issn",
+    "impact_factor",
+    "jcr_quartile",
+    "authors",
+    "bib_key",
+    "bib_source",
+    "bib_imported_at",
+)
+CAPTURE_COLUMNS = ("rel_dir", "captured_at", "capture_sha256", "has_md", "status")
 
 # ADR 0043 决策 3：slug 规则沿用既有实现，不在库里另造一套。
 _SLUG_ALLOWED = re.compile(r"[^a-z0-9._-]+")
@@ -50,7 +69,7 @@ _SCHEMA = """
 CREATE TABLE IF NOT EXISTS papers (
     doi            TEXT PRIMARY KEY,
     slug           TEXT NOT NULL UNIQUE,
-    rel_dir        TEXT NOT NULL,
+    rel_dir        TEXT,
     title          TEXT NOT NULL DEFAULT '',
     year           INTEGER,
     journal        TEXT,
@@ -60,13 +79,14 @@ CREATE TABLE IF NOT EXISTS papers (
     authors        TEXT,
     bib_key        TEXT,
     bib_source     TEXT,
+    bib_imported_at TEXT,
     captured_at    TEXT,
     capture_sha256 TEXT,
     has_md         INTEGER NOT NULL DEFAULT 0,
     status         TEXT NOT NULL,
     wiki_page      TEXT,
     wiki_sha       TEXT,
-    CHECK (status IN ('ok', 'metadata_missing', 'partial')),
+    CHECK (status IN ('known', 'ok', 'partial')),
     CHECK (has_md IN (0, 1))
 );
 CREATE TABLE IF NOT EXISTS doi_aliases (
@@ -91,6 +111,7 @@ _COLUMNS = (
     "authors",
     "bib_key",
     "bib_source",
+    "bib_imported_at",
     "captured_at",
     "capture_sha256",
     "has_md",
@@ -242,13 +263,15 @@ def upsert_paper(connection: sqlite3.Connection, paper: Mapping[str, Any]) -> No
     if not slug:
         raise LibraryError("slug 不能为空")
     expected = relative_dir(slug)
-    rel_dir = validate_relative(str(paper.get("rel_dir") or expected))
-    if rel_dir != expected:
-        raise LibraryError(f"rel_dir 必须等于 {expected!r}，收到 {rel_dir!r}")
-
-    title = str(paper.get("title") or "")
-    if status == "metadata_missing" and title:
-        raise LibraryError("没有 bib 就不许有标题：metadata_missing 行的题录列必须留空")
+    raw_rel = paper.get("rel_dir")
+    if status == "known":
+        if raw_rel:
+            raise LibraryError("known（有题录未抓）的行不该有 rel_dir")
+        rel_dir: str | None = None
+    else:
+        rel_dir = validate_relative(str(raw_rel or expected))
+        if rel_dir != expected:
+            raise LibraryError(f"rel_dir 必须等于 {expected!r}，收到 {rel_dir!r}")
 
     values: dict[str, Any] = {column: paper.get(column) for column in _COLUMNS}
     values.update(
@@ -256,7 +279,7 @@ def upsert_paper(connection: sqlite3.Connection, paper: Mapping[str, Any]) -> No
             "doi": doi,
             "slug": slug,
             "rel_dir": rel_dir,
-            "title": title,
+            "title": str(paper.get("title") or ""),
             "has_md": 1 if paper.get("has_md") else 0,
             "status": status,
         }
@@ -267,6 +290,74 @@ def upsert_paper(connection: sqlite3.Connection, paper: Mapping[str, Any]) -> No
         f"INSERT INTO papers ({', '.join(_COLUMNS)}) VALUES ({placeholders}) "
         f"ON CONFLICT(doi) DO UPDATE SET {updates}",
         [values[column] for column in _COLUMNS],
+    )
+
+
+def upsert_bib(connection: sqlite3.Connection, bib: Mapping[str, Any]) -> None:
+    """Write the bib side of a paper. Never touches capture columns.
+
+    Creates the row as `known` (题录有了、正文还没抓) when it is new. An existing row keeps its
+    `status` / `rel_dir` / `captured_at`: re-importing a bib must not undo a capture.
+    """
+
+    for column in CAPTURE_COLUMNS:
+        if column in bib:
+            raise LibraryError(f"upsert_bib 不许写抓取列 {column!r}（ADR 0044）")
+
+    doi = normalise_doi(str(bib.get("doi") or ""))
+    if doi is None:
+        raise LibraryError(f"不是 DOI：{bib.get('doi')!r}")
+    slug = str(bib.get("slug") or "") or (slug_for_doi(doi) or "")
+    if not slug:
+        raise LibraryError(f"算不出目录名：{doi!r}")
+
+    connection.execute(
+        "INSERT OR IGNORE INTO papers (doi, slug, title, status, has_md) "
+        "VALUES (?, ?, '', 'known', 0)",
+        (doi, slug),
+    )
+    values: dict[str, Any] = {column: bib.get(column) for column in BIB_COLUMNS}
+    values["title"] = str(bib.get("title") or "")
+    values["bib_imported_at"] = values["bib_imported_at"] or datetime.now(timezone.utc).isoformat(
+        timespec="seconds"
+    )
+    assignments = ", ".join(f"{column} = ?" for column in BIB_COLUMNS)
+    connection.execute(
+        f"UPDATE papers SET {assignments} WHERE doi = ?",
+        [values[column] for column in BIB_COLUMNS] + [doi],
+    )
+
+
+def attach_capture(
+    connection: sqlite3.Connection,
+    doi: str,
+    *,
+    rel_dir: str,
+    captured_at: str,
+    capture_sha256: str,
+    has_md: bool,
+    status: str = "ok",
+) -> None:
+    """Record the capture of a paper the library already knows. Never touches bib columns."""
+
+    if status not in ("ok", "partial"):
+        raise LibraryError(f"attach_capture 的 status 只能是 ok / partial，收到 {status!r}")
+    canonical = normalise_doi(doi)
+    if canonical is None:
+        raise LibraryError(f"不是 DOI：{doi!r}")
+    row = connection.execute("SELECT slug FROM papers WHERE doi = ?", (canonical,)).fetchone()
+    if row is None:
+        raise LibraryError(
+            f"文献库里没有这篇的 bib 题录：{canonical}。没有 bib 的抓取不进文献库（ADR 0045），"
+            "请先让调用方决定是否认领。"
+        )
+    expected = relative_dir(str(row["slug"]))
+    if validate_relative(rel_dir) != expected:
+        raise LibraryError(f"rel_dir 必须等于 {expected!r}，收到 {rel_dir!r}")
+    connection.execute(
+        "UPDATE papers SET rel_dir = ?, captured_at = ?, capture_sha256 = ?, has_md = ?, "
+        "status = ? WHERE doi = ?",
+        (expected, captured_at, capture_sha256, 1 if has_md else 0, status, canonical),
     )
 
 
@@ -314,6 +405,9 @@ def check(connection: sqlite3.Connection, root: Path) -> dict[str, Any]:
     missing: list[str] = []
     total = 0
     for row in connection.execute("SELECT doi, rel_dir FROM papers"):
+        if row["rel_dir"] is None:
+            # 有题录、还没抓：没有目录可验，不算缺文件（ADR 0044 修订 2）。
+            continue
         total += 1
         try:
             target = resolve(root, str(row["rel_dir"]))
