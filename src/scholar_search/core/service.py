@@ -595,7 +595,7 @@ def _page_title_of(page: Path) -> str:
             if part.get_content_type() != "text/html":
                 continue
             payload = part.get_payload(decode=True)
-            if payload is None:
+            if not isinstance(payload, bytes):
                 continue
             html = payload.decode(part.get_content_charset() or "utf-8", "ignore")
             match = re.search(r"<title[^>]*>(.*?)</title>", html, re.IGNORECASE | re.DOTALL)
@@ -3004,8 +3004,10 @@ class ScholarService:
 
         if row is not None and row.get("rel_dir"):
             directory = librarydb.resolve(root, str(row["rel_dir"]))
-            store, title, captured_at = "library", str(row.get("title") or ""), str(
-                row.get("captured_at") or ""
+            store, title, captured_at = (
+                "library",
+                str(row.get("title") or ""),
+                str(row.get("captured_at") or ""),
             )
             sha = str(row.get("capture_sha256") or "")
             verdict: dict[str, Any] = {"judge": row.get("judge")}

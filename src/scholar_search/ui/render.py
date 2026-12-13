@@ -380,7 +380,7 @@ def _render_unclaimed(
     else:
         parts.append(
             '<p class="hint">这些抓到了正文，但库里没有它们的 bib 题录，所以<b>没有</b>进文献库。'
-            f"认出哪篇要收，先问过用户，再 <code>library(action=\"claim\")</code> 或 "
+            f'认出哪篇要收，先问过用户，再 <code>library(action="claim")</code> 或 '
             f"<code>wensu library claim &lt;doi&gt;</code>。目录：<code>{escape(root)}</code></p>"
         )
         rows = []

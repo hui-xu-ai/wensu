@@ -434,7 +434,7 @@ def main(argv: Sequence[str] | None = None) -> int:
                 f"  md failed {report['md_failed']}  unclaimed total {report['pending_total']}"
             )
             print(
-                "these are unclaimed: give them bib metadata (wensu search \"DO=(…)\")"
+                'these are unclaimed: give them bib metadata (wensu search "DO=(…)")'
                 " then wensu library claim <doi>"
             )
             return 0

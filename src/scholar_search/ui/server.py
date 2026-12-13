@@ -341,9 +341,9 @@ def library_db_records(home: Path | None = None) -> list[dict[str, Any]]:
     for row in rows:
         rel_dir = str(row.get("rel_dir") or "")
         folder = librarydb.resolve(root, rel_dir) if rel_dir else None
-        has_md = bool(row.get("has_md")) and folder is not None and (
-            folder / "md" / "page.md"
-        ).is_file()
+        has_md = (
+            bool(row.get("has_md")) and folder is not None and (folder / "md" / "page.md").is_file()
+        )
         records.append(
             {
                 "slug": str(row.get("slug") or ""),
