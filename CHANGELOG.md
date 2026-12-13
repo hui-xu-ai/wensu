@@ -4,6 +4,21 @@ All notable changes to this project are documented here.
 Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 Versioning: [Semantic Versioning](https://semver.org/).
 
+## [0.20.1] - 2026-12-13
+
+### Fixed — 旧 schema 的客户端读不到新检索结果
+
+0.20.0 把 `records_select` 的输入介质从批次文件换成 inbox，并把参数改名为 `records_id`，同时在
+文档里承诺"`batch` 仍可用一个版本"。实测漏了一半：**新 id 通过旧参数名 `batch` 传进来会报
+`NO_BATCH`**——而任何缓存了旧工具 schema 的客户端（这次的会话就是）根本没有 `records_id` 参数，
+只能把 id 塞进 `batch`，于是永远读不到刚抓回的那一批。
+
+现在三条路都通，判定集中在一个函数里（`server.py::_load_selected`）：
+
+- `records_id="r_…"` / `"latest"` → inbox；
+- `batch="r_…"` → 同样读 inbox（旧客户端的唯一出路）；
+- `batch="b_…"` → 旧 `state/batches/` 目录（迁移窗口，`source: legacy-batch`）。
+
 ## [0.20.0] - 2026-12-13
 
 ### Changed — 检索结果进临时工作区（`state/inbox/`），清理权交还给你
@@ -6667,7 +6682,6 @@ accepted now fail loudly.
 - ADRs 0001-0004: microkernel, read-only, native bridge, risk stop.
 - JSON schemas for records and MCP tools.
 - CNKI channel manifest (site version 2026.10), implementation pending.
-
 
 
 

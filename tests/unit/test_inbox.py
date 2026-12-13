@@ -110,3 +110,48 @@ def test_clear_all_empties_the_inbox(tmp_path: Path) -> None:
     assert report["removed"] == 2
     assert inbox.entries(home=tmp_path) == []
     assert inbox.groups(home=tmp_path) == []
+
+
+def test_an_inbox_id_resolves_through_the_old_batch_parameter(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """旧 schema 的客户端只会把 id 塞进 `batch`：新 id 走那条路也必须读得到（0.20.1）。"""
+
+    from scholar_search import server
+
+    monkeypatch.setenv("SCHOLAR_SEARCH_HOME", str(tmp_path))
+    stored = inbox.save(RECORDS, {"channel": "webofscience", "query": "q"}, home=tmp_path)
+
+    loaded_id, payload, source = server._load_selected("", stored["records_id"])
+
+    assert loaded_id == stored["records_id"]
+    assert source == "inbox"
+    assert payload["records"] == RECORDS
+
+
+def test_a_legacy_batch_id_still_resolves_from_the_old_directory(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from scholar_search import server
+
+    monkeypatch.setenv("SCHOLAR_SEARCH_HOME", str(tmp_path))
+    directory = tmp_path / "state" / "batches"
+    directory.mkdir(parents=True)
+    (directory / "b_20261206010101_abcdef.json").write_text(
+        json.dumps(
+            {
+                "schemaVersion": 1,
+                "batch": "b_20261206010101_abcdef",
+                "created_at": "2026-12-06T01:01:01+00:00",
+                "meta": {"channel": "cnki", "query": "old"},
+                "records": RECORDS,
+            }
+        ),
+        encoding="utf-8",
+    )
+
+    loaded_id, payload, source = server._load_selected("", "b_20261206010101_abcdef")
+
+    assert loaded_id == "b_20261206010101_abcdef"
+    assert source == "legacy-batch"
+    assert payload["meta"]["query"] == "old"

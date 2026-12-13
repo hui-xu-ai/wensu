@@ -516,6 +516,31 @@ class StrictFastMCP(FastMCP):
         return await super().call_tool(name, arguments)
 
 
+def _load_selected(records_id: str, batch: str) -> tuple[str, dict[str, Any], str]:
+    """`(id, payload, source)` for `records_select` — one place that knows where ids live.
+
+    Three cases, and each has been a real one:
+
+    * `records_id="r_…"` / `"latest"` → the inbox (0.20.0+);
+    * `batch="r_…"` → the same inbox. A client whose tool schema predates 0.20.0 has no
+      `records_id` parameter at all, so the id it pastes goes into `batch`; refusing that made
+      "batch still works" a claim the code did not keep (measured 2026-12-13);
+    * `batch="b_…"` → the retired `state/batches/` directory, so ids from before the move keep
+      working until that directory is deleted.
+    """
+
+    wanted = (records_id or "").strip()
+    legacy = (batch or "").strip()
+    if legacy and legacy not in ("", "latest") and not wanted.startswith("r_"):
+        if legacy.startswith("r_"):
+            loaded, payload = inbox.load(legacy)
+            return loaded, payload, "inbox"
+        loaded, payload = batches.load(legacy)
+        return loaded, payload, "legacy-batch"
+    loaded, payload = inbox.load(wanted or "latest")
+    return loaded, payload, "inbox"
+
+
 def build_server(service: ScholarService) -> FastMCP:
     # FastMCP takes no `version` argument, and the handshake reported the SDK's
     # version (`1.30.0`) while `status.version` reported 0.12.x — two different
@@ -1198,14 +1223,8 @@ def build_server(service: ScholarService) -> FastMCP:
 
         wanted = (records_id or "").strip()
         legacy = (batch or "").strip()
-        source = "inbox"
         try:
-            if legacy and legacy not in ("", "latest") and not wanted.startswith("r_"):
-                # An id written before 0.20.0 (`b_…`) lives in the retired directory.
-                batch_id, payload = batches.load(legacy)
-                source = "legacy-batch"
-            else:
-                batch_id, payload = inbox.load(wanted or "latest")
+            batch_id, payload, source = _load_selected(wanted, legacy)
         except (FileNotFoundError, ValueError) as error:
             return {"status": "error", "code": "NO_BATCH", "message": str(error)}
         meta = payload.get("meta") or {}
