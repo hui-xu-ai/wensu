@@ -19,6 +19,7 @@ import json
 import secrets
 import shutil
 from datetime import datetime, timezone
+from itertools import count
 from pathlib import Path
 from typing import Any
 
@@ -27,6 +28,12 @@ from .config import app_home
 SCHEMA_VERSION = 1
 INBOX_DIR = Path("state") / "inbox"
 MAX_ITEMS = 500
+
+# A tie-breaker that does not depend on the clock. Windows' `datetime.now()` can hand the same
+# microsecond to two saves in a row, and then two ids differed only by their random suffix —
+# so `latest` was decided by a coin flip (measured 2026-12-13: the full suite hit it, the test
+# alone never did). The counter is per process; across processes the timestamp still orders them.
+_SEQUENCE = count()
 
 
 class InboxError(RuntimeError):
@@ -53,10 +60,8 @@ def save(
     day = _today()
     directory = _root(home) / day
     directory.mkdir(parents=True, exist_ok=True)
-    # Microseconds in the id: two fetches inside the same second must still have a deterministic
-    # order, because "latest" is decided by sorting (measured 2026-12-13: same-second ids sorted
-    # by random hex, so the newer fetch was not the one `latest` returned).
-    records_id = f"r_{datetime.now(timezone.utc):%Y%m%d%H%M%S%f}_{secrets.token_hex(3)}"
+    stamp = f"{datetime.now(timezone.utc):%Y%m%d%H%M%S%f}"
+    records_id = f"r_{stamp}_{next(_SEQUENCE):06d}_{secrets.token_hex(2)}"
     payload = {
         "schemaVersion": SCHEMA_VERSION,
         "records_id": records_id,

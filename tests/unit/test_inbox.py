@@ -34,6 +34,8 @@ def test_a_fetch_is_stored_under_its_day_and_read_back(tmp_path: Path) -> None:
 
 
 def test_latest_is_the_newest_fetch(tmp_path: Path) -> None:
+    """两次立刻保存也必须是确定的顺序：id 里带进程内序号，不靠时钟（0.20.1）。"""
+
     first = inbox.save(RECORDS, {"query": "old"}, home=tmp_path)
     second = inbox.save(RECORDS, {"query": "new"}, home=tmp_path)
 
@@ -42,6 +44,10 @@ def test_latest_is_the_newest_fetch(tmp_path: Path) -> None:
     assert records_id == second["records_id"]
     assert payload["meta"]["query"] == "new"
     assert records_id != first["records_id"]
+    assert [entry["records_id"] for entry in inbox.entries(home=tmp_path)] == [
+        second["records_id"],
+        first["records_id"],
+    ]
 
 
 def test_an_unknown_id_is_an_error_not_an_empty_list(tmp_path: Path) -> None:
