@@ -8,10 +8,12 @@ from __future__ import annotations
 
 import base64
 import hashlib
+import html as html_module
 import json
 import math
 import os
 import re
+import shutil
 import sqlite3
 import time
 import uuid
@@ -550,6 +552,56 @@ def _page_meta(saved: dict[str, Any]) -> dict[str, str]:
         "url": str(saved.get("url") or ""),
         "title": str(saved.get("title") or ""),
     }
+
+
+_CAPTURE_SLUG = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,119}$")
+
+
+def _is_slug(name: str) -> bool:
+    return bool(_CAPTURE_SLUG.match(name))
+
+
+def _doi_from_slug(slug: str) -> str:
+    """`10.1002_adma.1` → `10.1002/adma.1` (the first `_` after the `10.` prefix was a `/`)."""
+
+    if not slug.lower().startswith("10."):
+        return ""
+    head, _, tail = slug.partition("_")
+    return f"{head}/{tail}" if head and tail else ""
+
+
+def _doi_from_capture(page: Path) -> str:
+    """The DOI the saved page declares about itself — a fact, not a guess."""
+
+    with suppress(OSError):
+        return citation_doi(page)
+    return ""
+
+
+def _page_title_of(page: Path) -> str:
+    """The page's own `<title>`, read from the saved MHTML without a browser.
+
+    The HTML part of an MHTML is usually **quoted-printable encoded**, so reading the raw bytes
+    gives soft line breaks and `=E2=80=93` escapes in the middle of words (measured on the 28
+    imported captures, 2026-12-13: "3D-= Printed MXene=E2=80=93Hydrogel"). Decode the part first.
+    """
+
+    import email
+    from email import policy
+
+    with suppress(OSError):
+        message = email.message_from_bytes(page.read_bytes(), policy=policy.default)
+        for part in message.walk():
+            if part.get_content_type() != "text/html":
+                continue
+            payload = part.get_payload(decode=True)
+            if payload is None:
+                continue
+            html = payload.decode(part.get_content_charset() or "utf-8", "ignore")
+            match = re.search(r"<title[^>]*>(.*?)</title>", html, re.IGNORECASE | re.DOTALL)
+            if match is not None:
+                return re.sub(r"\s+", " ", html_module.unescape(match.group(1))).strip()
+    return ""
 
 
 def _page_slug_for(identifier: str, meta: dict[str, str]) -> str:
@@ -1812,6 +1864,15 @@ class ScholarService:
 
         target = (url or "").strip()
         identifier = (doi or "").strip()
+
+        if not refresh:
+            # Checked before the publisher lookup on purpose: a capture this machine already holds
+            # needs no publisher, and answering "unsupported_site" for an article sitting in the
+            # library would be a lie (2026-12-13, found by the reuse tests).
+            stored = self._stored_capture(identifier)
+            if stored is not None:
+                return stored
+
         publisher = publisher_for_doi(identifier) if identifier else None
         if publisher is None and target:
             host = urlparse(target).hostname or ""
@@ -2410,6 +2471,7 @@ class ScholarService:
                     identifier,
                     capture_sha256,
                     str(result.get("title") or ""),
+                    evidence=result,
                 )
             )
             if probe.get("status") == "ok":
@@ -2889,8 +2951,136 @@ class ScholarService:
             return librarydb.papers_root(library.library_root(self._home_dir)) / slug
         return pending.root(self._home_dir) / slug
 
+    def _convert_md(self, published: Path) -> tuple[dict[str, Any] | None, str]:
+        """Run the converter beside a capture. Returns `(answer, error)`; never raises."""
+
+        try:
+            return (
+                self.page2md(mhtml_path=str(published), out_dir=str(published.parent / "md")),
+                "",
+            )
+        except (OSError, ValueError, KeyError, SystemExit) as error:
+            # `SystemExit` too: the converter is also a CLI entry point and calls `sys.exit()` on
+            # input it cannot read. In-process that would kill the server, and a derived file
+            # failing is not a reason to take the source file down with it.
+            return None, f"{type(error).__name__}: {error}"
+
+    @staticmethod
+    def _md_fields(md: dict[str, Any] | None) -> dict[str, Any] | None:
+        if md is None:
+            return None
+        return {
+            "page_md": md.get("page_md"),
+            "index_json": md.get("index_json"),
+            "bytes_md": md.get("bytes_md"),
+            "coverage": md.get("coverage"),
+            "sections_total": md.get("sections_total"),
+            "warnings": md.get("warnings") or [],
+        }
+
+    def _stored_capture(self, identifier: str) -> dict[str, Any] | None:
+        """A capture already on disk for this DOI, answered at 0 quota.
+
+        Both stores are checked (ADR 0045): the library for a paper with bib metadata, the
+        unclaimed area otherwise. The retired `pages/` directory is deliberately *not* consulted —
+        since 0.19.23 nothing new is written there, and `wensu library import` is the way to bring
+        those captures forward.
+
+        Answers with the same fields a live read produces, because a caller must not have to
+        branch on "was this from disk": `full_text`, `mhtml_path`, `capture_sha256` and `md` mean
+        the same thing either way.
+        """
+
+        doi = normalise_doi(identifier)
+        if doi is None:
+            return None
+        root = library.library_root(self._home_dir)
+        row: dict[str, Any] | None = None
+        try:
+            with librarydb.open_db(root, create=False) as connection:
+                row = librarydb.get_paper(connection, doi)
+        except (librarydb.LibraryError, sqlite3.Error, OSError):
+            row = None
+
+        if row is not None and row.get("rel_dir"):
+            directory = librarydb.resolve(root, str(row["rel_dir"]))
+            store, title, captured_at = "library", str(row.get("title") or ""), str(
+                row.get("captured_at") or ""
+            )
+            sha = str(row.get("capture_sha256") or "")
+            verdict: dict[str, Any] = {"judge": row.get("judge")}
+        else:
+            slug = librarydb.slug_for_doi(doi) or ""
+            item = pending.get(self._home_dir, slug)
+            if item is None:
+                return None
+            directory = Path(str(item["path"]))
+            store = "pending"
+            title = str(item.get("page_title") or "")
+            captured_at = str(item.get("captured_at") or "")
+            verdict = pending.meta(self._home_dir, slug)
+            sha = str(verdict.get("capture_sha256") or "")
+
+        page = directory / "page.mhtml"
+        if not page.is_file():
+            return None
+        actual = hashlib.sha256(page.read_bytes()).hexdigest()
+        if sha and actual != sha:
+            # The bytes on disk are not the bytes we captured: that is a miss, not a shortcut.
+            return None
+        converted, md_error = self._convert_md(page)
+        publisher = publisher_for_doi(doi)
+        payload: dict[str, Any] = {
+            "status": "ok",
+            "cached": True,
+            "source": store,
+            "doi": doi,
+            "publisher": publisher.name if publisher is not None else "",
+            "declared_doi": doi,
+            "identity": "declared",
+            "captured_url": "",
+            "reason": "",
+            "prose_words": None,
+            "judge": verdict.get("judge"),
+            "captured_at": captured_at,
+            "mhtml_path": str(page),
+            "capture_sha256": sha,
+            "bytes": page.stat().st_size,
+            "title": title,
+            "full_text": True,
+            "quota_charged": 0,
+            "quota_reason": "library_hit" if store == "library" else "pending_hit",
+            "md": self._md_fields(converted),
+            "md_error": md_error or None,
+            "pending": store == "pending",
+            "next": (
+                "this paper is already in the library: read `md.page_md`. Nothing was navigated."
+                if store == "library"
+                else "this capture waits in the unclaimed area: read `md.page_md`; claim it with "
+                "library(action='claim') once the user agrees. Nothing was navigated."
+            ),
+        }
+        for field in ("captured_url", "reason", "prose_words", "final_url"):
+            if verdict.get(field) is not None:
+                payload[field] = verdict[field]
+        if store == "library":
+            payload["library"] = {
+                "root": str(root),
+                "rel_dir": str(row["rel_dir"]) if row is not None else "",
+                "status": str(row.get("status") or "") if row is not None else "",
+            }
+        else:
+            payload["pending_path"] = str(directory)
+            payload["pending_total"] = pending.count(self._home_dir)
+        return payload
+
     def _record_capture(
-        self, published: Path, identifier: str, capture_sha256: str, title: str
+        self,
+        published: Path,
+        identifier: str,
+        capture_sha256: str,
+        title: str,
+        evidence: Mapping[str, Any] | None = None,
     ) -> dict[str, Any]:
         """Convert the capture, then record it where it belongs (ADR 0043 / 0045).
 
@@ -2901,29 +3091,14 @@ class ScholarService:
         """
 
         slug = published.parent.name
-        md: dict[str, Any] | None = None
-        md_error = ""
-        try:
-            md = self.page2md(mhtml_path=str(published), out_dir=str(published.parent / "md"))
-        except (OSError, ValueError, KeyError) as error:
-            md_error = f"{type(error).__name__}: {error}"
+        md, md_error = self._convert_md(published)
 
         doi = normalise_doi(identifier) or ""
         captured_at = datetime.now(timezone.utc).isoformat(timespec="seconds")
         has_md = md is not None
+        verdict = dict(evidence or {})
         result: dict[str, Any] = {
-            "md": (
-                None
-                if md is None
-                else {
-                    "page_md": md.get("page_md"),
-                    "index_json": md.get("index_json"),
-                    "bytes_md": md.get("bytes_md"),
-                    "coverage": md.get("coverage"),
-                    "sections_total": md.get("sections_total"),
-                    "warnings": md.get("warnings") or [],
-                }
-            ),
+            "md": self._md_fields(md),
             "md_error": md_error or None,
         }
 
@@ -2940,6 +3115,7 @@ class ScholarService:
                     capture_sha256=capture_sha256,
                     has_md=has_md,
                     status=status,
+                    judge=str(verdict.get("judge") or ""),
                 )
             result.update(
                 {
@@ -2958,6 +3134,13 @@ class ScholarService:
                 "captured_at": captured_at,
                 "capture_sha256": capture_sha256,
                 "has_md": has_md,
+                # The verdict the live answer carried, so a later 0-quota answer quotes the same
+                # evidence instead of dropping it (the invariant behind audit F13).
+                "judge": verdict.get("judge"),
+                "reason": verdict.get("reason"),
+                "prose_words": verdict.get("prose_words"),
+                "captured_url": verdict.get("captured_url"),
+                "final_url": verdict.get("final_url"),
             },
         )
         result.update(
@@ -3052,6 +3235,79 @@ class ScholarService:
             "missing_files": report["missing"],
             "records": rows,
             "unclaimed": pending.count(self._home_dir),
+        }
+
+    def library_import(self, source: Path, *, move: bool = False) -> dict[str, Any]:
+        """Bring captures from the retired `pages/<slug>/` layout into the unclaimed area.
+
+        The old layout is where every capture went before 0.19.23, so a machine that upgraded keeps
+        a pile of articles nobody can reach through the library UI. They are imported as
+        **unclaimed** items, not as library rows: they carry no bib metadata, and ADR 0045 says the
+        library only holds papers whose metadata came from a bib (ADR 0044). The user decides
+        later, per paper, whether to claim them.
+
+        Missing Markdown is generated on the way in (`--no-md` skips it): an imported article that
+        cannot be read without another call is not "imported", it is moved.
+        """
+
+        base = source.expanduser()
+        if not base.is_dir():
+            raise pending.PendingError(f"没有这个目录：{base}")
+        imported: list[dict[str, Any]] = []
+        skipped: list[dict[str, str]] = []
+        made_md = 0
+        failed_md = 0
+        for directory in sorted(base.iterdir()):
+            if not directory.is_dir() or not _is_slug(directory.name):
+                continue
+            page = directory / "page.mhtml"
+            if not page.is_file():
+                skipped.append({"name": directory.name, "reason": "no page.mhtml"})
+                continue
+            slug = directory.name
+            doi = _doi_from_capture(page) or _doi_from_slug(slug)
+            target = pending.root(self._home_dir) / slug
+            if target.exists():
+                skipped.append({"name": slug, "reason": "already in the unclaimed area"})
+                continue
+            target.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(page, target / "page.mhtml")
+            assets = directory / "assets"
+            if assets.is_dir():
+                shutil.copytree(assets, target / "assets", dirs_exist_ok=True)
+            existing_md = directory / "md"
+            if (existing_md / "page.md").is_file():
+                # A usable conversion already exists: copy it instead of paying for it again.
+                shutil.copytree(existing_md, target / "md", dirs_exist_ok=True)
+                converted: dict[str, Any] | None = {"page_md": str(target / "md" / "page.md")}
+            else:
+                converted, _ = self._convert_md(target / "page.mhtml")
+            if converted is None:
+                failed_md += 1
+            else:
+                made_md += 1
+            pending.save(
+                self._home_dir,
+                slug,
+                {
+                    "doi": doi,
+                    "page_title": _page_title_of(page),
+                    "captured_at": datetime.fromtimestamp(
+                        page.stat().st_mtime, timezone.utc
+                    ).isoformat(timespec="seconds"),
+                    "capture_sha256": hashlib.sha256(page.read_bytes()).hexdigest(),
+                    "imported_from": str(directory),
+                },
+            )
+            if move:
+                shutil.rmtree(directory, ignore_errors=True)
+            imported.append({"slug": slug, "doi": doi, "md": converted is not None})
+        return {
+            "imported": imported,
+            "skipped": skipped,
+            "md_built": made_md,
+            "md_failed": failed_md,
+            "pending_total": pending.count(self._home_dir),
         }
 
     def library_claim(self, dois: Sequence[str]) -> dict[str, Any]:

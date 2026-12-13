@@ -4,6 +4,29 @@ All notable changes to this project are documented here.
 Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 Versioning: [Semantic Versioning](https://semver.org/).
 
+## [0.19.24] - 2026-12-13
+
+### Fixed — 0.19.23 改了写入方、没改读取方：抓完的东西在界面上看不见
+
+0.19.23 把抓取的落点从 `pages/<slug>/` 换成了 `<libraryRoot>/papers/<slug>/`（有 bib）与
+`pending/<slug>/`（没有 bib），但界面仍在扫 `pages/`，于是**抓完的论文一条也不显示**；
+同一篇第二次读还会重新导航（1 额度），哪怕磁盘上已经有 `page.mhtml`。这一版把读方补齐，
+不引入新能力。
+
+- **复抓短路**：`page_read` 先按 DOI 查库与未认领区，命中即 0 额度返回（`source: library|pending`、
+  `md`、`capture_sha256`、`judge`），字节与记录的摘要不一致则按未命中处理。这是 §3.4 定的幂等，
+  0.19.23 漏了它，库就白建了。
+- **`wensu library import <pages 目录>`**：把旧结构的抓取搬进未认领区（复制；`--move` 删源），
+  缺 Markdown 的当场转好。按 ADR 0045 它们是**未认领**，不进文献库——题录仍只有一个来源（bib）。
+  本机实测：28 篇全部导入、28 篇转 md、0 失败。
+- **GUI 改读真实落点**：文献库页读 `library.db`（标题/年/期刊/IF/状态），新增「未认领区」区块，
+  并在 `pages/` 还有残留时给出导入提示；`/doc/<slug>` 与打开文件/文件夹的按钮按
+  「库 → 未认领区 → 旧目录」顺序定位，不再假定只有 `pages/`。检索历史页这一版不动。
+- 未认领项的 `meta.json` 现在记录页面标题（从 MHTML 的 HTML 部分解码，修掉 quoted-printable
+  造成的 `3D-= Printed` 乱码）、`judge` / `reason` / `prose_words` / `captured_url`，0 额度
+  的回答因此能带同样的证据，而不是丢掉。
+- `library.db` 升到 `user_version 2`（新增 `judge` 列，旧库自动 `ALTER TABLE` 补上）。
+
 ## [0.19.23] - 2026-12-13
 
 ### Changed — 抓取不再分两步：`page_read` 自动转 Markdown，`page2md` 退场
@@ -6622,7 +6645,6 @@ accepted now fail loudly.
 - ADRs 0001-0004: microkernel, read-only, native bridge, risk stop.
 - JSON schemas for records and MCP tools.
 - CNKI channel manifest (site version 2026.10), implementation pending.
-
 
 
 

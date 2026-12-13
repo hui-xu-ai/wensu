@@ -23,6 +23,33 @@ from scholar_search.ui import server as ui
 @pytest.fixture()
 def home(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     monkeypatch.setenv("SCHOLAR_SEARCH_HOME", str(tmp_path))
+    # Since 0.19.23 captures land in the library (`papers/`) or the unclaimed area (`pending/`),
+    # not in the retired `pages/`: the page now reads the index, so the fixture seeds the index.
+    from scholar_search.core import librarydb
+
+    root = tmp_path / "library"
+    librarydb.init(root)
+    with librarydb.open_db(root) as connection:
+        librarydb.upsert_paper(
+            connection,
+            {
+                "doi": "10.1234/demo.2026.001",
+                "slug": "10.1234_demo.2026.001",
+                "rel_dir": "papers/10.1234_demo.2026.001",
+                "title": "Demo paper",
+                "year": 2026,
+                "journal": "Demo Journal",
+                "impact_factor": 3.5,
+                "status": "ok",
+                "has_md": 1,
+                "captured_at": "2026-12-13T10:00:00+00:00",
+            },
+        )
+    paper = root / "papers" / "10.1234_demo.2026.001"
+    (paper / "md").mkdir(parents=True)
+    (paper / "md" / "page.md").write_text("# demo\n", encoding="utf-8")
+
+    # One folder left by an older build, so the page's "import this" notice has something to count.
     page = tmp_path / "pages" / "10.1234_demo.2026.001"
     (page / "md").mkdir(parents=True)
     (page / "md" / "page.md").write_text("# demo\n", encoding="utf-8")
@@ -242,6 +269,7 @@ def test_every_library_tab_degrades_to_the_same_notice(
     server: ui.UiServer, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     monkeypatch.setattr(ui, "library_records", _denied_library)
+    monkeypatch.setattr(ui, "library_db_records", _denied_library)
     for tab in ("clean", "library", "overview"):
         status, body = _request(server, f"/?tab={tab}")
         assert status == 200

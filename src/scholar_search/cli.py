@@ -246,6 +246,7 @@ def build_parser() -> argparse.ArgumentParser:
         ("list", "print the papers the index holds"),
         ("pending", "list (or clear) captures that are waiting to be claimed"),
         ("claim", "move unclaimed captures into the library (bib metadata first)"),
+        ("import", "bring captures from the retired pages/ layout into the unclaimed area"),
     ):
         _library_parsers[_name] = library_sub.add_parser(_name, help=_help)
         _library_parsers[_name].add_argument(
@@ -256,6 +257,13 @@ def build_parser() -> argparse.ArgumentParser:
         "--clear", action="store_true", help="delete every unclaimed capture (asks nothing twice)"
     )
     _library_parsers["claim"].add_argument("dois", nargs="+", help="DOIs to claim")
+    _library_parsers["import"].add_argument("source", help="the old pages/ directory")
+    _library_parsers["import"].add_argument(
+        "--move", action="store_true", help="delete each source folder after a successful import"
+    )
+    _library_parsers["import"].add_argument(
+        "--no-md", action="store_true", help="skip Markdown conversion (import the source only)"
+    )
     _migrate = library_sub.add_parser(
         "migrate", help="copy the library to a new root, then verify it"
     )
@@ -403,6 +411,32 @@ def main(argv: Sequence[str] | None = None) -> int:
             for entry in result["skipped"]:
                 print(f"skipped  {entry['doi']}  ({entry['reason']})")
             print(f"unclaimed remaining: {result['unclaimed_remaining']}")
+            return 0
+
+        if args.library_command == "import":
+            from .bootstrap import build_service
+            from .core import pending as pending_module
+
+            try:
+                report = build_service().library_import(
+                    Path(args.source).expanduser(), move=args.move
+                )
+            except pending_module.PendingError as error:
+                print(f"import refused: {error}", file=sys.stderr)
+                return 1
+            for entry in report["imported"]:
+                mark = "md" if entry["md"] else "--"
+                print(f"  [{mark}] {entry['doi'] or '(no doi)'}  {entry['slug']}")
+            for entry in report["skipped"]:
+                print(f"  skipped  {entry['name']}  ({entry['reason']})")
+            print(
+                f"imported {len(report['imported'])}  md built {report['md_built']}"
+                f"  md failed {report['md_failed']}  unclaimed total {report['pending_total']}"
+            )
+            print(
+                "these are unclaimed: give them bib metadata (wensu search \"DO=(…)\")"
+                " then wensu library claim <doi>"
+            )
             return 0
 
         if not librarydb.db_path(root).is_file():

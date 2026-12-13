@@ -95,6 +95,13 @@ def test_a_capture_without_a_judge_stamp_is_not_served(tmp_path: Path) -> None:
     first = service.read_page(doi=DOI)
     assert first["status"] == "ok", first
 
+    # Scope this test to the *page cache*: since 0.19.24 a capture on disk also answers at 0
+    # quota, so the store has to be emptied for the cache's own rules to be the only thing left
+    # to consult (the store has its own digest check, covered by test_library_tool.py).
+    import shutil as _shutil
+
+    _shutil.rmtree(tmp_path / "pending", ignore_errors=True)
+
     # Rewrite the entry the way the previous release wrote it: no stamp, no evidence.
     state = json.loads(_page_cache(tmp_path).read_text(encoding="utf-8"))
     key = next(iter(state))
@@ -187,6 +194,12 @@ def test_a_cache_entry_from_the_future_is_not_served(tmp_path: Path) -> None:
     blob = _write_mhtml(tmp_path / "page.mhtml", ARTICLE_HTML)
     service = build_service(tmp_path, [_one_capture(blob), _one_capture(blob)])
     service.read_page(doi=DOI)
+
+    # Same reason as above: the capture store would answer first, so empty it to exercise the
+    # cache's timestamp rule.
+    import shutil as _shutil
+
+    _shutil.rmtree(tmp_path / "pending", ignore_errors=True)
 
     state = json.loads(_page_cache(tmp_path).read_text(encoding="utf-8"))
     key = next(iter(state))

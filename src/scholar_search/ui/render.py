@@ -272,6 +272,10 @@ def render_library(
     failed: str = "",
     batches: Sequence[Mapping[str, Any]] = (),
     batches_root: str = "",
+    pending: Sequence[Mapping[str, Any]] = (),
+    unclaimed_root: str = "",
+    legacy: int = 0,
+    legacy_root: str = "",
 ) -> str:
     total = len(records)
     pages = max(1, (total + size - 1) // size)
@@ -341,7 +345,9 @@ def render_library(
             page, pages, total, "tab=library" + (f"&amp;q={quote(query)}" if query else ""), size
         ),
     ]
-    tail = render_batches(batches, batches_root)
+    tail = _render_unclaimed(pending, unclaimed_root, legacy, legacy_root) + render_batches(
+        batches, batches_root
+    )
     if not rows:
         head.append('<p class="hint">没有匹配的条目。</p>')
         return _shell("本地库", root, tab, "".join(head) + tail)
@@ -352,6 +358,49 @@ def render_library(
         + "</tbody></table>"
     )
     return _shell("本地库", f"共 {total} 篇", tab, "".join(head) + table + tail)
+
+
+def _render_unclaimed(
+    pending: Sequence[Mapping[str, Any]],
+    root: str,
+    legacy: int,
+    legacy_root: str,
+) -> str:
+    """What is captured but not in the library yet, plus what an older build left behind.
+
+    Two separate paragraphs on purpose (ADR 0045): an unclaimed capture is a paper waiting for
+    the user's decision, while a folder still under the retired `pages/` layout belongs to an
+    older release and needs `wensu library import`. Merging them into one "others" bucket would
+    make the page unable to say which action applies.
+    """
+
+    parts: list[str] = ["<h2>未认领区</h2>"]
+    if not pending:
+        parts.append('<p class="hint">没有待认领的抓取。</p>')
+    else:
+        parts.append(
+            '<p class="hint">这些抓到了正文，但库里没有它们的 bib 题录，所以<b>没有</b>进文献库。'
+            f"认出哪篇要收，先问过用户，再 <code>library(action=\"claim\")</code> 或 "
+            f"<code>wensu library claim &lt;doi&gt;</code>。目录：<code>{escape(root)}</code></p>"
+        )
+        rows = []
+        for item in pending:
+            doi = escape(str(item.get("doi") or ""))
+            title = escape(str(item.get("page_title") or "（无页面标题）"))
+            when = escape(str(item.get("captured_at") or "")[:16].replace("T", " "))
+            mark = "有 md" if item.get("has_md") else "无 md"
+            rows.append(f"<tr><td>{doi}</td><td>{title}</td><td>{when}</td><td>{mark}</td></tr>")
+        parts.append(
+            "<table><thead><tr><th>DOI</th><th>页面标题</th><th>抓取时间</th><th>转换</th>"
+            "</tr></thead><tbody>" + "".join(rows) + "</tbody></table>"
+        )
+    if legacy:
+        parts.append(
+            f'<p class="notice bad">还有 {legacy} 个旧结构的目录在 <code>{escape(legacy_root)}</code>'
+            "：0.19.23 之前抓的都落在那里，界面与库里都看不到。运行 "
+            f"<code>wensu library import &lt;该目录&gt;</code> 把它们搬进未认领区。</p>"
+        )
+    return "".join(parts)
 
 
 def render_tools(

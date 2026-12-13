@@ -3,9 +3,14 @@
 这是一个**配置型 bundle**：它不包含插件代码，只声明对 `@deepseek-ai/dsh-mcp-client`
 的依赖，并通过 `cordis.patch.yml` 插入一条 MCP 客户端实例。
 
-装好之后 agent 会拿到八个工具：`search` / `detail` / `detail_many` / `export` / `page_read` / `snapshot` / `page2md` / `status`，覆盖**知网**与
-**Web of Science** 两个渠道，WoS 记录自带期刊影响因子。查库只出题录；要读正文就 `page_read` 在你已登录的浏览器里打开整篇，
-再 `wensu page2md` 转成每节要点/关键句/带原句数据的 Markdown。**不下载 PDF**。
+装好之后 agent 默认拿到四个工具：`wos_fetch` / `records_select` / `page_read` / `library`，
+覆盖**知网**与 **Web of Science** 两个渠道，WoS 记录自带期刊影响因子。查库只出题录；
+`page_read` 在你已登录的浏览器里打开整篇并**当场转好** Markdown（每节要点、关键句、带原句的数据），
+不需要再调第二个工具。**不下载 PDF**。
+
+其余工具名（`cnki_fetch` / `cnki_detail` / `export` / `snapshot` / `status` / `warm_up` /
+`navigation_status`）仍可用，但在设置页里默认不启用——工具描述要占前缀 token，用不到的就不挂。
+`page2md` 已于 0.19.23 **下线**（并入 `page_read`），设置里仍写着它的会被自动忽略并提示。
 
 ## 版本对照
 
@@ -78,25 +83,24 @@ wensu status       # bridge_ready: true 才表示整条链路通了
 
 在 DSH 的插件管理入口（桌面端 Plugins 页面，或在 Creator 会话里让 agent 调用
 `plugin_manager`）安装这个目录。安装时 DSH 会解析并安装本 bundle 声明的
-`@deepseek-ai/dsh-mcp-client`（0.19.22 = `0.3.0-rc.1`，与 DSH 版本必须一致），不需要手工
+`@deepseek-ai/dsh-mcp-client`（0.19.24 = `0.3.0-rc.1`，与 DSH 版本必须一致），不需要手工
 复制 `node_modules`，也不要手工编辑 profile 的 `cordis.patch.yml`。
 
-安装完成后**完全重启 DSH**，新会话中应出现八个工具：
+安装完成后**完全重启 DSH**，新会话中应出现这四个工具：
 
-- `mcp__wensu__search`
-- `mcp__wensu__detail`
-- `mcp__wensu__detail_many`
-- `mcp__wensu__export`
+- `mcp__wensu__wos_fetch`
+- `mcp__wensu__records_select`
 - `mcp__wensu__page_read`
-- `mcp__wensu__snapshot`
-- `mcp__wensu__page2md`
-- `mcp__wensu__status`
+- `mcp__wensu__library`
+
+（`mcp__wensu__` 前缀来自 `serverName: wensu`。`library` 是 0.19.23 新增的文献库维护入口：
+`list` 看库里有什么、`pending` 看还没认领的抓取、`claim` 认领。）
 
 ## 验证
 
-重启后调用 `mcp__wensu__status`。返回 `bridge_ready: true` 即表示 MCP 客户端已启动并能
-连到浏览器宿主；`brief` 现在也带 `extension_version` 与 `extension_version_mismatch`——
-两者同时对上，才说明"你更新的那份"就是"正在跑的那份"。
+重启后调用 `mcp__wensu__library(action="list")`：能返回库的路径与条数，就说明服务起来了。
+浏览器那一侧用 `wensu doctor` 看：`bridge_ready: true` 表示 MCP 客户端已连上浏览器宿主；
+它同时报 `cli` / `extension` / `bundle` 三个版本，三者对上才说明"你更新的那份"就是"正在跑的那份"。
 
 命令行里一条命令也能核对（CLI / bundle / 扩展三方）：
 

@@ -27,7 +27,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
-SCHEMA_VERSION = 1
+SCHEMA_VERSION = 2
 
 DB_DIR = Path(".db")
 DB_NAME = "library.db"
@@ -84,6 +84,7 @@ CREATE TABLE IF NOT EXISTS papers (
     capture_sha256 TEXT,
     has_md         INTEGER NOT NULL DEFAULT 0,
     status         TEXT NOT NULL,
+    judge          TEXT,
     wiki_page      TEXT,
     wiki_sha       TEXT,
     CHECK (status IN ('known', 'ok', 'partial')),
@@ -116,6 +117,7 @@ _COLUMNS = (
     "capture_sha256",
     "has_md",
     "status",
+    "judge",
     "wiki_page",
     "wiki_sha",
 )
@@ -231,6 +233,13 @@ def _apply_schema(connection: sqlite3.Connection) -> None:
     version = connection.execute("PRAGMA user_version").fetchone()[0]
     if version == 0:
         connection.execute(f"PRAGMA user_version = {SCHEMA_VERSION}")
+    elif version < SCHEMA_VERSION:
+        # v1 → v2: the verdict rule set travels with the row, so a library hit can quote the same
+        # evidence a live read did instead of silently dropping it.
+        columns = {row[1] for row in connection.execute("PRAGMA table_info(papers)")}
+        if "judge" not in columns:
+            connection.execute("ALTER TABLE papers ADD COLUMN judge TEXT")
+        connection.execute(f"PRAGMA user_version = {SCHEMA_VERSION}")
     elif version > SCHEMA_VERSION:
         raise LibraryError(
             f"索引是更新的版本建的（user_version={version} > {SCHEMA_VERSION}），请升级 wensu"
@@ -337,6 +346,7 @@ def attach_capture(
     capture_sha256: str,
     has_md: bool,
     status: str = "ok",
+    judge: str = "",
 ) -> None:
     """Record the capture of a paper the library already knows. Never touches bib columns."""
 
@@ -356,8 +366,16 @@ def attach_capture(
         raise LibraryError(f"rel_dir 必须等于 {expected!r}，收到 {rel_dir!r}")
     connection.execute(
         "UPDATE papers SET rel_dir = ?, captured_at = ?, capture_sha256 = ?, has_md = ?, "
-        "status = ? WHERE doi = ?",
-        (expected, captured_at, capture_sha256, 1 if has_md else 0, status, canonical),
+        "status = ?, judge = ? WHERE doi = ?",
+        (
+            expected,
+            captured_at,
+            capture_sha256,
+            1 if has_md else 0,
+            status,
+            judge or None,
+            canonical,
+        ),
     )
 
 

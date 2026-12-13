@@ -19,6 +19,7 @@ from __future__ import annotations
 
 import json
 import os
+import sqlite3
 import subprocess
 import sys
 import tempfile
@@ -34,7 +35,7 @@ from typing import Any
 from urllib.parse import parse_qs, quote
 
 from .. import __version__, library, settings
-from ..core import batches, doctor
+from ..core import batches, doctor, librarydb, pending
 from ..core.config import HARD, app_home, browser_state_paths
 from . import markdown as markdown_mod
 from . import render, snapshot
@@ -301,6 +302,80 @@ def library_records(home: Path | None = None) -> list[dict[str, Any]]:
     return library.records(home)
 
 
+def capture_roots(home: Path | None = None) -> dict[str, Path]:
+    """The three places a capture can live, in the order the UI must look for one.
+
+    Library first (ADR 0043), then the unclaimed area (ADR 0045), then the retired `pages/`
+    layout — which is only read so an upgraded machine can still see and import what an older
+    build wrote there.
+    """
+
+    base = home or app_home()
+    return {
+        "library": librarydb.papers_root(library.library_root(base)),
+        "pending": pending.root(base),
+        "legacy": library.pages_root(base),
+    }
+
+
+def find_capture(slug: str, home: Path | None = None) -> tuple[str, Path] | None:
+    """Where this slug actually lives right now — one answer, used by every document route."""
+
+    for store, root in capture_roots(home).items():
+        candidate = (root / slug).resolve()
+        if candidate.parent == root.resolve() and candidate.is_dir():
+            return store, candidate
+    return None
+
+
+def library_db_records(home: Path | None = None) -> list[dict[str, Any]]:
+    """The library as the index knows it (ADR 0043): one row per paper, `known` included."""
+
+    base = home or app_home()
+    root = library.library_root(base)
+    if not librarydb.db_path(root).is_file():
+        return []
+    with librarydb.open_db(root, create=False) as connection:
+        rows = librarydb.list_papers(connection, limit=2000)
+    records = []
+    for row in rows:
+        rel_dir = str(row.get("rel_dir") or "")
+        folder = librarydb.resolve(root, rel_dir) if rel_dir else None
+        has_md = bool(row.get("has_md")) and folder is not None and (
+            folder / "md" / "page.md"
+        ).is_file()
+        records.append(
+            {
+                "slug": str(row.get("slug") or ""),
+                "doi": str(row.get("doi") or ""),
+                "title": str(row.get("title") or ""),
+                "year": row.get("year"),
+                "journal": str(row.get("journal") or ""),
+                "impactFactor": row.get("impact_factor"),
+                "status": str(row.get("status") or ""),
+                "hasMd": has_md,
+                "capturedAt": str(row.get("captured_at") or ""),
+                "channel": "webofscience",
+                "bytes": 0,
+                "figures": 0,
+            }
+        )
+    return records
+
+
+def unclaimed_records(home: Path | None = None) -> list[dict[str, Any]]:
+    return pending.items(home)
+
+
+def legacy_count(home: Path | None = None) -> int:
+    """How many folders an older build left in `pages/` — so the page can point at the import."""
+
+    root = library.pages_root(home)
+    if not root.is_dir():
+        return 0
+    return sum(1 for entry in root.iterdir() if entry.is_dir() and not entry.name.startswith("."))
+
+
 def batch_records(home: Path | None = None) -> list[dict[str, Any]]:
     """Fetched batches under `state/batches/`, newest first (acceptance gap G3b).
 
@@ -517,12 +592,15 @@ def _handler_class(home: Path | None, port_holder: dict[str, int]) -> type[BaseH
         def _html(self, markup: str) -> None:
             self._send(HTTPStatus.OK, markup.encode("utf-8"), "text/html; charset=utf-8")
 
-        def _unreadable_notice(self, error: OSError) -> None:
+        def _unreadable_notice(self, error: Exception) -> None:
             """A page, not a crash, when the library cannot be read (acceptance G5).
 
             A denied `pages/` root made `library_records` kill the request thread, and the
             reset connection was the only symptom the browser saw. Listing the library is
             the one thing every tab does, so the failure gets one page of its own.
+
+            Takes `Exception`, not `OSError`: since the library is a SQLite index, a broken or
+            locked database is the same kind of failure and deserves the same page.
             """
 
             self._html(
@@ -547,8 +625,8 @@ def _handler_class(home: Path | None, port_holder: dict[str, int]) -> type[BaseH
         ) -> None:
             if tab == "library":
                 try:
-                    records = library_records(base)
-                except OSError as error:
+                    records = library_db_records(base)
+                except (OSError, librarydb.LibraryError, sqlite3.Error) as error:
                     self._unreadable_notice(error)
                     return
                 if query:
@@ -559,13 +637,13 @@ def _handler_class(home: Path | None, port_holder: dict[str, int]) -> type[BaseH
                         if needle
                         in " ".join(
                             str(record.get(key) or "")
-                            for key in ("doi", "slug", "title", "year", "channel")
+                            for key in ("doi", "slug", "title", "year", "journal", "channel")
                         ).casefold()
                     ]
                 self._html(
                     render.render_library(
                         records,
-                        str(library.pages_root(base)),
+                        str(library.library_root(base)),
                         tab,
                         query,
                         page=page,
@@ -574,6 +652,10 @@ def _handler_class(home: Path | None, port_holder: dict[str, int]) -> type[BaseH
                         failed=failed,
                         batches=batch_records(base),
                         batches_root=str(batches_root(base)),
+                        pending=unclaimed_records(base),
+                        unclaimed_root=str(capture_roots(base)["pending"]),
+                        legacy=legacy_count(base),
+                        legacy_root=str(capture_roots(base)["legacy"]),
                     )
                 )
                 return
@@ -715,11 +797,11 @@ def _handler_class(home: Path | None, port_holder: dict[str, int]) -> type[BaseH
                 self._html(render.render_notice("找不到文章", "URL 里缺少 DOI 目录名。"))
                 return
             slug = parts[1]
-            root = library.pages_root(base)
-            folder = (root / slug).resolve()
-            if folder.parent != root.resolve() or not folder.is_dir():
+            located = find_capture(slug, base)
+            if located is None:
                 self._html(render.render_notice("找不到文章", f"没有这个目录：{slug}"))
                 return
+            folder = located[1]
             markdown_file = folder / "md" / "page.md"
             if len(parts) >= 3 and parts[2] == "snapshot":
                 capture = folder / "page.mhtml"
@@ -751,7 +833,7 @@ def _handler_class(home: Path | None, port_holder: dict[str, int]) -> type[BaseH
                     render.render_notice(
                         "还没有 Markdown",
                         f"这篇没有 md/page.md：{markdown_file}",
-                        "先调用一次 page2md，或检查这个目录是不是只抓了页面。",
+                        "重读一次这篇（page_read 会自动转换），或检查这个目录是不是只抓了页面。",
                     )
                 )
                 return
@@ -831,15 +913,18 @@ def _handler_class(home: Path | None, port_holder: dict[str, int]) -> type[BaseH
             if path in ("/do/open-md", "/do/open-mhtml", "/do/open-folder", "/do/reveal"):
                 back = "/?tab=library"
                 try:
+                    slug = str(body.get("slug") or "")
+                    located = find_capture(slug, base) if slug else None
+                    if slug and located is None:
+                        raise FileNotFoundError(f"文献库里、未认领区、旧目录都没有：{slug}")
+                    folder = located[1] if located is not None else capture_roots(base)["library"]
                     if path in ("/do/open-md", "/do/open-mhtml"):
                         name = "md/page.md" if path == "/do/open-md" else "page.mhtml"
-                        target = (
-                            library.pages_root(base) / str(body.get("slug") or "") / name
-                        ).resolve()
+                        target = (folder / name).resolve()
                         open_path(target, base)
                     else:
                         raw = str(body.get("path") or "")
-                        target = Path(raw) if raw.strip() else library.pages_root(base)
+                        target = Path(raw) if raw.strip() else folder
                         open_folder(target, base)
                 except (PermissionError, FileNotFoundError, OSError) as error:
                     # One click must end where it started: back on the library with a note,

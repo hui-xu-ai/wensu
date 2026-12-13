@@ -132,6 +132,15 @@ def get(home: Path | None, slug: str) -> dict[str, Any] | None:
     return None
 
 
+def meta(home: Path | None, slug: str) -> dict[str, Any]:
+    """Everything `save()` recorded for one item — `items()` keeps only what a list needs."""
+
+    directory = item_dir(home, slug)
+    if not directory.is_dir():
+        return {}
+    return _load(directory)
+
+
 def claim(home: Path | None, slug: str, library_root: Path) -> Path:
     """Move one item into `<library_root>/papers/<slug>`; refuse to overwrite anything."""
 

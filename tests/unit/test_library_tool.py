@@ -8,6 +8,7 @@
 from __future__ import annotations
 
 import base64
+import hashlib
 from email.message import EmailMessage
 from pathlib import Path
 
@@ -115,3 +116,72 @@ def test_claiming_something_that_was_never_captured_is_reported(
 
     assert result["claimed"] == []
     assert result["skipped"] == [{"doi": "10.9999/never", "reason": "not in the unclaimed area"}]
+
+
+def test_a_library_copy_answers_without_navigating(tmp_path: Path, monkeypatch: object) -> None:
+    """复抓短路：库里已有这一篇时，`page_read` 不许再开浏览器、不许花额度（§3.4）。"""
+
+    monkeypatch.setenv("SCHOLAR_SEARCH_HOME", str(tmp_path))  # type: ignore[attr-defined]
+    service = build_service()
+    service.remember_bib([{"doi": "10.9999/x.1", "title": "T", "year": 2024, "source": "J"}])
+    published = _mhtml(tmp_path / "library" / "papers" / "10.9999_x.1" / "page.mhtml")
+    digest = hashlib.sha256(published.read_bytes()).hexdigest()
+    service._record_capture(published, "10.9999/x.1", digest, "page title")
+
+    answer = service.read_page(doi="10.9999/x.1")
+
+    assert answer["status"] == "ok", answer
+    assert answer["source"] == "library"
+    assert answer["quota_charged"] == 0
+    assert answer["quota_reason"] == "library_hit"
+    assert answer["full_text"] is True
+    assert answer["md"] is not None and str(answer["md"]["page_md"]).endswith("page.md")
+    assert answer["title"] == "T", "题录来自 bib，不来自页面标题"
+
+
+def test_an_unclaimed_copy_answers_without_navigating(tmp_path: Path, monkeypatch: object) -> None:
+    monkeypatch.setenv("SCHOLAR_SEARCH_HOME", str(tmp_path))  # type: ignore[attr-defined]
+    service = build_service()
+    published = _mhtml(tmp_path / "pending" / "10.9999_x.1" / "page.mhtml")
+    digest = hashlib.sha256(published.read_bytes()).hexdigest()
+    service._record_capture(published, "10.9999/x.1", digest, "A page title")
+
+    answer = service.read_page(doi="10.9999/x.1")
+
+    assert answer["source"] == "pending"
+    assert answer["quota_charged"] == 0
+    assert answer["pending"] is True
+    assert answer["pending_total"] == 1
+
+
+def test_import_brings_the_old_pages_layout_in_as_unclaimed(
+    tmp_path: Path, monkeypatch: object
+) -> None:
+    """0.19.23 之前抓的东西都在 `pages/`：导入必须变成未认领项，不能直接进库。"""
+
+    monkeypatch.setenv("SCHOLAR_SEARCH_HOME", str(tmp_path / "home"))  # type: ignore[attr-defined]
+    service = build_service()
+    legacy = tmp_path / "home" / "pages" / "10.9999_x.2"
+    _mhtml(legacy / "page.mhtml")
+    (tmp_path / "home" / "pages" / ".probe").mkdir(parents=True)
+
+    report = service.library_import(tmp_path / "home" / "pages")
+
+    assert [entry["slug"] for entry in report["imported"]] == ["10.9999_x.2"]
+    assert report["imported"][0]["doi"] == "10.9999/x.2", "题录来自页面自己声明的 DOI"
+    assert report["md_built"] == 1
+    assert pending.count(tmp_path / "home") == 1
+    assert service.library_list()["records"] == [], "导入不是认领，库必须还是空的"
+    assert (legacy / "page.mhtml").is_file(), "默认不删源目录"
+
+
+def test_import_with_move_clears_the_source(tmp_path: Path, monkeypatch: object) -> None:
+    monkeypatch.setenv("SCHOLAR_SEARCH_HOME", str(tmp_path / "home"))  # type: ignore[attr-defined]
+    service = build_service()
+    legacy = tmp_path / "home" / "pages" / "10.9999_x.3"
+    _mhtml(legacy / "page.mhtml")
+
+    service.library_import(tmp_path / "home" / "pages", move=True)
+
+    assert not legacy.exists()
+    assert pending.count(tmp_path / "home") == 1
