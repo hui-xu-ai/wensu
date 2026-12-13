@@ -173,11 +173,32 @@ def test_result_ready_is_waited_for_by_presence_not_visibility() -> None:
     waits = [
         a
         for a in plan_search.build(_query()).actions
-        if a.verb == "wait_for" and a.params.get("selector") == "button[data-ta='next-page-button']"
+        if a.verb == "wait_for" and "next-page-button" in str(a.params.get("selector"))
     ]
     assert waits, "the plan must still wait for the result list to render"
     assert all(a.params.get("state") == "present" for a in waits), waits
     assert all("timeout_ms" in a.params for a in waits), "the wait must carry its own budget"
+
+
+def test_one_hit_also_counts_as_a_rendered_result_list() -> None:
+    """A single-hit search renders no pager at all — a DOI lookup timed out on a visible result.
+
+    2026-12-13: `wos_fetch(query='DO=("…")')` returned exactly one record, the page showed it,
+    and the plan still burned its deadline twice (3 units each) because `RESULT_READY` was the
+    pager. The record element is present for any count ≥ 1, so the wait now accepts either.
+    """
+
+    from scholar_search.channels.webofscience.v2026_11 import selectors
+
+    assert "app-record" in selectors.RESULT_READY, selectors.RESULT_READY
+    waits = [
+        a
+        for a in plan_search.build(_query()).actions
+        if a.verb == "wait_for" and a.params.get("selector") == selectors.RESULT_READY
+    ]
+    assert waits, "the plan must wait on the disjunction, not only on the pager"
+    # The zero-hit/refusal alert must NOT satisfy this wait: that answer is diagnosed later.
+    assert "search-error" not in selectors.RESULT_READY
 
 
 def test_export_plan_waits_for_presence_too() -> None:
@@ -188,7 +209,7 @@ def test_export_plan_waits_for_presence_too() -> None:
     waits = [
         a
         for a in plan_export.build_after_click(_query()).actions
-        if a.verb == "wait_for" and a.params.get("selector") == "button[data-ta='next-page-button']"
+        if a.verb == "wait_for" and "next-page-button" in str(a.params.get("selector"))
     ]
     assert waits, waits
     assert all(a.params.get("state") == "present" for a in waits), waits

@@ -202,7 +202,12 @@ def reload_and_wait(
             Action(
                 "wait_for",
                 {"selector": RESULT_READY, "state": "present", "timeout_ms": RESULT_TIMEOUT_MS},
-                timeout_ms=RESULT_TIMEOUT_MS,
+                # The reply must be allowed to arrive *after* the selector's own budget, or a
+                # wait that simply found nothing is reported as `bridge.timeout` — the honest
+                # "the result list never appeared" never surfaces, and `_site_diagnosis` is
+                # skipped because that path only runs for `wait.result-list` (LESSONS L02:
+                # the client always waits longer than the server).
+                timeout_ms=RESULT_TIMEOUT_MS + WAIT_REPLY_MARGIN_MS,
             ),
         )
         if expect_navigation

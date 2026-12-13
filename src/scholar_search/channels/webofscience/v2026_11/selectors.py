@@ -51,11 +51,19 @@ PAGE_BOX = "input#snNextPageTop"
 #
 # `present`, not `visible`: the pager sits at the foot of the page, so on any page taller
 # than the viewport it is never "visible" in the sense the extension checks, and a
-# 6-hit search (one page, pager disabled) timed out waiting for it (2026-12-06). Presence is
-# also the honest signal — the pager is rendered exactly when a result list exists,
-# whatever the page size happens to be. Paging itself stays in `pagination()`, which clicks
-# this button only when the caller actually needs another page.
-RESULT_READY = NEXT_PAGE
+# 6-hit search (one page, pager disabled) timed out waiting for it (2026-12-06).
+#
+# The pager alone was still wrong, in the opposite direction: a search that returns **one**
+# record renders no pager at all, so a DOI lookup (`DO=("…")`) timed out on a page that was
+# showing its result (2026-12-13, twice, 3 units each). `app-record` is the record element
+# itself — 63 of them in a captured 50-hit page (`work/scratch/wos-export-dialog.html`) — so
+# it exists whenever there is anything to list, one hit included. A CSS selector list is an
+# any-of here: `document.querySelector` returns the first match.
+#
+# The zero-hit and refused-expression answers are deliberately **not** in this list: they are
+# read afterwards by `_site_diagnosis` from `ALERT`, and letting the alert satisfy this wait
+# would turn "the site refused your expression" into "no results".
+RESULT_READY = f"{NEXT_PAGE}, app-record"
 
 # The alert the site answers a submitted expression with when there is no result list to
 # show. Both answers share this one container: a refusal of the expression

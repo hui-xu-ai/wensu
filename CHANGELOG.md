@@ -4,6 +4,21 @@ All notable changes to this project are documented here.
 Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 Versioning: [Semantic Versioning](https://semver.org/).
 
+## [0.20.2] - 2026-12-14
+
+### Fixed — 只有一条命中时 `wos_fetch` 必然超时（站点明明给了结果）
+
+`RESULT_READY` 用的是分页器 `button[data-ta='next-page-button']`。一条命中的结果页**不渲染分页器**，
+于是"等结果列表"等满 15 s 后按超时上报（`wait_for failed: bridge.timeout`，`stage:
+wait.result-list`），而浏览器里那一页正显示着那条记录。2026-12-13 用 DOI 直查（`DO=("…")`，
+必然只有一条）连撞两次，每次扣 3 额度。
+
+- `RESULT_READY` 改成**两个信号的析取**：分页器 **或** 记录元素 `app-record`（真实 50 条的结果页里
+  出现 63 次，任意 `≥1` 条都存在）。零命中与"检索式被拒"的告警**故意不列进去**——它们由
+  `_site_diagnosis` 事后判定，让告警满足等待会把"你的检索式写错了"读成"没有结果"。
+- 同一处的等待预算也修了：动作超时原来等于选择器预算，导致"没等到"被报成 `bridge.timeout`
+  而不是诚实的 `wait.result-list`，`_site_diagnosis` 因此不会跑（LESSONS L02：客户端必须比服务端多等）。
+
 ## [0.20.1] - 2026-12-13
 
 ### Fixed — 旧 schema 的客户端读不到新检索结果
@@ -6682,7 +6697,6 @@ accepted now fail loudly.
 - ADRs 0001-0004: microkernel, read-only, native bridge, risk stop.
 - JSON schemas for records and MCP tools.
 - CNKI channel manifest (site version 2026.10), implementation pending.
-
 
 
 
