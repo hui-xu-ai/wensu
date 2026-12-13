@@ -10,7 +10,7 @@ from mcp.server.fastmcp import FastMCP
 from pydantic import Field
 
 from . import __version__, library, settings
-from .core import batches
+from .core import batches, inbox
 from .core.contracts import MAX_LIMIT, MAX_PAGE, MAX_RECORDS, MIN_PAGE, Record, SearchQuery
 from .core.errors import (
     ActionError,
@@ -1097,13 +1097,15 @@ def build_server(service: ScholarService) -> FastMCP:
         # ADR 0044 修订 2：题录随检索就进库（`known` = 有题录、未抓），抓正文时再补抓取列。
         # CNKI 没有 bib，题录只在内核里用，不入库（§10.2）。
         metadata_rows = service.remember_bib(records) if channel == "webofscience" else 0
-        stored = batches.save(records, meta)
+        # §12.1/§12.2：检索结果落**临时工作区**（按日期分批、人肉清理），不再写长期批次文件。
+        stored = inbox.save(records, meta)
         # 导出路径同样会先点站点排序再导出（顺序实测与页面一致），所以两种模式都算"站点排序已生效"；
         # 抓取路径的 order 是站点排序，导出路径的 order 也是——只是实现不同。
         site_order = bool(order) and channel == "webofscience"
         return {
             "status": "ok",
-            "batch": stored["batch"],
+            "records_id": stored["records_id"],
+            "day": stored["day"],
             "path": stored["path"],
             "fetched": len(records),
             "total": page.total,
@@ -1118,7 +1120,7 @@ def build_server(service: ScholarService) -> FastMCP:
             ),
             "quota_remaining": after,
             "next": (
-                "用 records_select(batch=…) 在本地筛选，不再消耗额度。"
+                "用 records_select(records_id=…) 在本地筛选，不再消耗额度。"
                 + (
                     f" 站点命中 {page.total} 条，本地按年份保留 {len(records)} 条"
                     f"（筛除 {filtered_out} 条）。"
@@ -1164,7 +1166,8 @@ def build_server(service: ScholarService) -> FastMCP:
 
     @mcp.tool()
     def records_select(
-        batch: str = "latest",
+        records_id: str = "latest",
+        batch: str = "",
         year_from: int | None = None,
         year_to: int | None = None,
         min_impact_factor: Annotated[float, Field(ge=0)] | None = None,
@@ -1180,6 +1183,11 @@ def build_server(service: ScholarService) -> FastMCP:
     ) -> dict[str, Any]:
         """Filter and sort a fetched batch. Local work only: no site request, no quota.
 
+        `records_id` is what `wos_fetch` / `cnki_fetch` answered; `"latest"` picks the newest
+        fetch. `batch` is the retired name of the same thing and still works for a while: an old
+        id is looked up in the previous `state/batches/` directory so a call written before
+        0.20.0 keeps working until that directory is deleted.
+
         Records missing the field a filter needs are excluded and counted in
         `skipped_missing_field` — unknown never counts as a match. A filter the batch's
         channel never serves (`min_impact_factor` on a CNKI batch, whose records carry no
@@ -1188,8 +1196,16 @@ def build_server(service: ScholarService) -> FastMCP:
         ordered top-10 is not read as a site-wide ranking.
         """
 
+        wanted = (records_id or "").strip()
+        legacy = (batch or "").strip()
+        source = "inbox"
         try:
-            batch_id, payload = batches.load(None if batch in ("", "latest") else batch)
+            if legacy and legacy not in ("", "latest") and not wanted.startswith("r_"):
+                # An id written before 0.20.0 (`b_…`) lives in the retired directory.
+                batch_id, payload = batches.load(legacy)
+                source = "legacy-batch"
+            else:
+                batch_id, payload = inbox.load(wanted or "latest")
         except (FileNotFoundError, ValueError) as error:
             return {"status": "error", "code": "NO_BATCH", "message": str(error)}
         meta = payload.get("meta") or {}
@@ -1207,7 +1223,9 @@ def build_server(service: ScholarService) -> FastMCP:
             channel=meta.get("channel"),
         )
         result["status"] = "ok"
-        result["batch"] = batch_id
+        result["records_id"] = batch_id
+        result["batch"] = batch_id  # 旧字段名，同值；records_id 才是这一批的名字
+        result["source"] = source
         result["meta"] = meta
         result["sorted_within"]["of_total"] = meta.get("total")
         # Local work: say so, instead of leaving the field out and letting a caller guess.

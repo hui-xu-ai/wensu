@@ -103,12 +103,20 @@ def test_the_page_opens_without_any_token(server: ui.UiServer) -> None:
     assert "文溯".encode() in body
 
 
-def test_the_library_lists_fetched_batches(server: ui.UiServer, home: Path) -> None:
-    """G3b: a batch is what `records_select` reads, so the page must show it.
+def test_the_library_lists_the_retrieval_history(server: ui.UiServer, home: Path) -> None:
+    """A fetch is what `records_select` reads, so the page must show it — inbox first (§12.3).
 
-    Before this, only `pages/<slug>/` was listed: quota spent on a fetch left nothing
-    visible in the GUI even though the batch sat under `state/batches/` (2026-12-06).
+    Since 0.20.0 fetches land in `state/inbox/<day>/`; the retired `state/batches/` is shown as a
+    legacy notice, because its files still resolve for old ids but nothing new is written there.
     """
+
+    from scholar_search.core import inbox
+
+    stored = inbox.save(
+        [{"title": "a"}, {"title": "b"}],
+        {"channel": "cnki", "mode": "capture", "query": "离子凝胶", "total": 1195},
+        home=home,
+    )
 
     directory = home / "state" / "batches"
     directory.mkdir(parents=True)
@@ -128,17 +136,45 @@ def test_the_library_lists_fetched_batches(server: ui.UiServer, home: Path) -> N
     status, body = _request(server, "/api/library")
     payload = json.loads(body)
     assert status == 200
+    assert [group["day"] for group in payload["inbox"]] == [stored["day"]]
+    assert payload["inbox"][0]["count"] == 1
+    assert payload["inbox"][0]["items"][0]["records"] == 2
+    assert payload["inbox_root"].endswith("inbox")
     assert [entry["batch"] for entry in payload["batches"]] == ["b_20261206010101_abcdef"]
-    assert payload["batches"][0]["records"] == 2
-    assert payload["batches"][0]["total"] == 1195
-    assert payload["batches_root"].endswith("batches")
 
     status, page = _request(server, "/?tab=library")
     html = page.decode()
     assert status == 200
-    assert "抓取批次" in html
-    assert "b_20261206010101_abcdef" in html
+    assert "检索历史" in html
+    assert "清理今天以前" in html and "清理全部" in html
     assert "离子凝胶" in html
+    assert "旧批次目录还有 1 份" in html
+
+
+def test_clearing_the_retrieval_history_asks_twice(server: ui.UiServer, home: Path) -> None:
+    """A destructive action shows what will go and how much, then needs the word DELETE (§12.3)."""
+
+    from scholar_search.core import inbox
+
+    inbox.save([{"title": "a"}], {"query": "q"}, home=home)
+
+    status, page = _request(server, "/do/inbox-plan", method="POST", payload={"scope": "all"})
+    markup = page.decode()
+
+    assert status == 200
+    assert "确认清理" in markup
+    assert 'name="confirm" value="DELETE"' in markup
+    assert inbox.entries(home=home), "计划页不许删东西"
+
+    status, _ = _request(
+        server,
+        "/do/inbox-clear",
+        method="POST",
+        payload={"scope": "all", "confirm": "DELETE"},
+    )
+
+    assert status == 200
+    assert inbox.entries(home=home) == []
 
 
 def test_a_broken_batch_file_is_listed_with_its_error(server: ui.UiServer, home: Path) -> None:

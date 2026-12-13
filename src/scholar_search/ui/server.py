@@ -35,7 +35,7 @@ from typing import Any
 from urllib.parse import parse_qs, quote
 
 from .. import __version__, library, settings
-from ..core import batches, doctor, librarydb, pending
+from ..core import batches, doctor, inbox, librarydb, pending
 from ..core.config import HARD, app_home, browser_state_paths
 from . import markdown as markdown_mod
 from . import render, snapshot
@@ -391,6 +391,15 @@ def batches_root(home: Path | None = None) -> Path:
     return (home or app_home()) / batches.BATCH_DIR
 
 
+def legacy_batch_count(home: Path | None = None) -> int:
+    """How many files the retired `state/batches/` still holds (the inventory caps at 50)."""
+
+    root = batches_root(home)
+    if not root.is_dir():
+        return 0
+    return sum(1 for _ in root.glob("b_*.json"))
+
+
 def status_payload(home: Path | None = None) -> dict[str, Any]:
     base = home or app_home()
     bundle = doctor.find_bundle()
@@ -656,6 +665,9 @@ def _handler_class(home: Path | None, port_holder: dict[str, int]) -> type[BaseH
                         unclaimed_root=str(capture_roots(base)["pending"]),
                         legacy=legacy_count(base),
                         legacy_root=str(capture_roots(base)["legacy"]),
+                        inbox_groups=inbox.groups(base),
+                        inbox_root=str(inbox.root(base)),
+                        legacy_batches=legacy_batch_count(base),
                     )
                 )
                 return
@@ -754,7 +766,11 @@ def _handler_class(home: Path | None, port_holder: dict[str, int]) -> type[BaseH
                     {
                         "records": records,
                         "total": len(records),
-                        "root": str(library.pages_root(base)),
+                        "root": str(library.library_root(base)),
+                        # 0.20.0: every fetch lands in the inbox and `records_select` reads it.
+                        "inbox": inbox.groups(base),
+                        "inbox_root": str(inbox.root(base)),
+                        # Legacy: `state/batches/` is no longer written, but old ids still resolve.
                         "batches": batch_records(base),
                         "batches_root": str(batches_root(base)),
                     },
@@ -1028,6 +1044,27 @@ def _handler_class(home: Path | None, port_holder: dict[str, int]) -> type[BaseH
                 if not chosen:
                     chosen.update(chosen_slugs())
                 return self._show_plan(sorted(chosen))
+            if path == "/do/inbox-plan":
+                scope = str(body.get("scope") or "all")
+                before = "" if scope == "all" else datetime.now().strftime("%Y-%m-%d")
+                doomed = [
+                    entry for entry in inbox.entries(base) if not before or entry["day"] < before
+                ]
+                total = sum(int(entry.get("bytes") or 0) for entry in doomed)
+                label = "全部检索历史" if scope == "all" else f"{before} 之前的检索历史"
+                return self._show_inbox_plan(label, scope, len(doomed), total, doomed)
+            if path == "/do/inbox-clear":
+                scope = str(body.get("scope") or "all")
+                before = "" if scope == "all" else datetime.now().strftime("%Y-%m-%d")
+                if str(body.get("confirm") or "") != library.CONFIRMATION:
+                    self._see_other("/?tab=library&failed=" + quote("清理需要确认"))
+                    return True
+                report = inbox.clear(base, before=before, confirm=True)
+                message = (
+                    f"已清理 {report['removed']} 批，释放 {report['bytes'] / 1_048_576:.1f} MB"
+                )
+                self._see_other("/?tab=library&opened=" + quote(message))
+                return True
             if path == "/do/clean":
                 chosen = _selection()
                 chosen.update(chosen_slugs())
@@ -1063,6 +1100,40 @@ def _handler_class(home: Path | None, port_holder: dict[str, int]) -> type[BaseH
                     ],
                     [{"slug": slug, "reason": reason} for slug, reason in planned.rejected],
                     planned.bytes,
+                )
+            )
+            return True
+
+        def _show_inbox_plan(
+            self,
+            label: str,
+            scope: str,
+            count: int,
+            total_bytes: int,
+            doomed: list[dict[str, Any]],
+        ) -> bool:
+            """第二道确认：先说清"删几天、几批、多少 MB"，再让人按下删除 (§12.3)。"""
+
+            items = [
+                {
+                    "slug": str(entry.get("records_id") or ""),
+                    "path": f"{entry.get('day')}/{entry.get('records_id')}",
+                    "bytes": entry.get("bytes"),
+                }
+                for entry in doomed[:200]
+            ]
+            self._html(
+                render.render_confirm(
+                    items,
+                    [],
+                    total_bytes,
+                    action="/do/inbox-clear",
+                    heading=f"确认清理：{label}（{count} 批）",
+                    note=(
+                        "清理的是本地检索副本，**文献库与未认领区不受影响**；"
+                        "删掉后要再筛只能重新检索（花额度）。"
+                    ),
+                    extra_hidden={"scope": scope},
                 )
             )
             return True

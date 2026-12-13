@@ -228,6 +228,25 @@ def build_parser() -> argparse.ArgumentParser:
     ui_cmd.add_argument("--port", type=int, default=None, help="listen port (default 19872)")
     ui_cmd.add_argument("--no-open", action="store_true", help="do not open the browser")
 
+    clean_cmd = sub.add_parser(
+        "clean",
+        help="delete the retrieval history (the local copies a search left behind)",
+        description=(
+            "Fetches are stored per day under state/inbox/ so they can be filtered locally at no "
+            "cost. Nothing expires and nothing is deleted automatically (§12.2): this command is "
+            "the human decision. It never touches the library or the unclaimed captures."
+        ),
+    )
+    clean_sub = clean_cmd.add_subparsers(dest="clean_command", required=True)
+    inbox_clean = clean_sub.add_parser("inbox", help="clear stored retrieval results")
+    inbox_clean.add_argument(
+        "--before", default="", metavar="YYYY-MM-DD", help="only delete days strictly before this"
+    )
+    inbox_clean.add_argument("--all", action="store_true", help="delete every stored fetch")
+    inbox_clean.add_argument(
+        "--confirm", action="store_true", help="required: this deletes files irreversibly"
+    )
+
     library_cmd = sub.add_parser(
         "library",
         help="create, inspect, back up and migrate the local paper library",
@@ -340,6 +359,27 @@ def main(argv: Sequence[str] | None = None) -> int:
             f"imported  : {current.imported_at}\n"
             f"source    : {current.source_file}"
         )
+        return 0
+
+    if args.command == "clean":
+        from .core import inbox
+
+        if not args.confirm:
+            print("refusing to delete without --confirm (this is irreversible)", file=sys.stderr)
+            print(
+                "see what is there first: wensu library pending / the GUI's 检索历史",
+                file=sys.stderr,
+            )
+            return 1
+        if not args.all and not args.before:
+            print("say what to delete: --all or --before YYYY-MM-DD", file=sys.stderr)
+            return 2
+        try:
+            report = inbox.clear(before="" if args.all else args.before, confirm=True)
+        except inbox.InboxError as error:
+            print(f"clean refused: {error}", file=sys.stderr)
+            return 1
+        print(f"removed {report['removed']} fetch(es), freed {report['bytes'] / 1_048_576:.1f} MB")
         return 0
 
     if args.command == "library":

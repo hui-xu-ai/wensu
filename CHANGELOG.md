@@ -4,6 +4,28 @@ All notable changes to this project are documented here.
 Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 Versioning: [Semantic Versioning](https://semver.org/).
 
+## [0.20.0] - 2026-12-13
+
+### Changed — 检索结果进临时工作区（`state/inbox/`），清理权交还给你
+
+以前每抓一批就写一份**长期**的 `state/batches/<id>.json`：本机积到 62 份、几十 MB，而它的
+全部用途只是"这一轮检索完，在本地反复换阈值筛选"。清理也要人肉进目录删。
+
+- `wos_fetch` / `cnki_fetch` 现在落 **`state/inbox/<YYYY-MM-DD>/<records_id>.json`**，返回
+  `records_id`（不再返回 `batch`；`batch` 作为同值别名保留一个版本）。**不设 TTL、不自动清理**
+  ——自动删要审批、会打断工作流（§12.2）。
+- `records_select(records_id=…)` 读它，0 配额；`"latest"` 取最新一批。旧 batch id（`b_…`）仍能读
+  ——`records_select` 会去 `state/batches/` 找，所以升级后旧 ID 不用改。
+- **检索历史页**（GUI）：按日期分组（`日期 · 批次数 · 总大小`），展开是每批一行
+  （`时间 · 渠道 · 检索式 · 命中 · 大小`）；顶部两个动作 **「清理今天以前」/「清理全部」**，
+  都走两步确认并显示将删多少 MB。删除只发生在 GUI 与 `wensu clean inbox`，不暴露成 AI 工具。
+- 新增 **`wensu clean inbox --before YYYY-MM-DD | --all --confirm`**；不带 `--confirm` 一律拒绝。
+- 旧 `state/batches/` **不再写入**；页面把它当"遗留"显示份数并给出目录，确认不需要后整目录删除即可。
+
+### Fixed
+
+- 两批同一秒内写入时 `latest` 可能取错——`records_id` 现在带微秒，排序才是确定的。
+
 ## [0.19.24] - 2026-12-13
 
 ### Fixed — 0.19.23 改了写入方、没改读取方：抓完的东西在界面上看不见
@@ -6645,7 +6667,6 @@ accepted now fail loudly.
 - ADRs 0001-0004: microkernel, read-only, native bridge, risk stop.
 - JSON schemas for records and MCP tools.
 - CNKI channel manifest (site version 2026.10), implementation pending.
-
 
 
 

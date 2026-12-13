@@ -207,6 +207,83 @@ def _pager(page: int, pages: int, total: int, base_query: str, size: int) -> str
     return '<div class="toolbar">' + " ".join(pieces) + "</div>"
 
 
+def render_inbox(
+    groups: Sequence[Mapping[str, Any]],
+    source: str = "",
+    legacy_batches: Sequence[Mapping[str, Any]] = (),
+    legacy_root: str = "",
+    legacy_count: int = 0,
+) -> str:
+    """检索历史：按日期分组，两个清理动作放在顶部（§12.3）。
+
+    The list answers "AI 检索过什么"，按钮回答"怎么一键清掉"。删除只在这里发生，不暴露成 AI 工具
+    ——`page2md` 那次教训：能清库的动作不该挂在会被顺手调用的地方。
+    """
+
+    if not groups:
+        head = '<h2>检索历史</h2><p class="hint">还没有检索记录。</p>'
+    else:
+        total_bytes = sum(int(group.get("bytes") or 0) for group in groups)
+        head = (
+            "<h2>检索历史</h2>"
+            f'<p class="hint">抓回来的题录放在 <code>{escape(source)}</code>，按日期分批，'
+            "不设过期、不自动清理——下面两个按钮由你决定。<b>删除不影响文献库</b>："
+            f"这批只是本地筛选用的副本。当前共 {len(groups)} 天 / "
+            f"{sum(int(group.get('count') or 0) for group in groups)} 批 / "
+            f"{human_bytes(total_bytes)}。</p>"
+            f'<form class="inline" method="post" action="/do/inbox-plan">'
+            f'<input type="hidden" name="scope" value="before">'
+            f"<button>清理今天以前</button></form> "
+            f'<form class="inline" method="post" action="/do/inbox-plan">'
+            f'<input type="hidden" name="scope" value="all">'
+            f"<button>清理全部</button></form>"
+        )
+    rows: list[str] = []
+    for group in groups:
+        rows.append(
+            f'<tr><th colspan="5">{escape(str(group.get("day") or ""))}　'
+            f"{int(group.get('count') or 0)} 批　{human_bytes(int(group.get('bytes') or 0))}</th></tr>"
+        )
+        for item in group.get("items") or ():
+            query = str(item.get("query") or "")
+            if len(query) > 60:
+                query = query[:60] + "…"
+            when = str(item.get("created_at") or "")[11:19]
+            error = str(item.get("error") or "")
+            rows.append(
+                "<tr>"
+                f"<td>{escape(when)}</td>"
+                f"<td>{escape(str(item.get('channel') or ''))}</td>"
+                f"<td>{escape(query)}</td>"
+                f'<td class="num">{escape(str(item.get("records") or 0))}</td>'
+                f'<td class="num">{human_bytes(int(item.get("bytes") or 0))}</td>'
+                "</tr>"
+                if not error
+                else (
+                    "<tr>"
+                    f'<td>{escape(when)}</td><td colspan="4" class="bad">'
+                    f"读不出来：{escape(error)}</td></tr>"
+                )
+            )
+    table = (
+        "<table><thead><tr><th>时间</th><th>渠道</th><th>检索式</th>"
+        '<th class="num">命中</th><th class="num">大小</th></tr></thead><tbody>'
+        + "".join(rows)
+        + "</tbody></table>"
+        if rows
+        else ""
+    )
+    legacy = ""
+    legacy_total = legacy_count or len(legacy_batches)
+    if legacy_total:
+        legacy = (
+            f'<p class="notice bad">旧批次目录还有 {legacy_total} 份：'
+            f"<code>{escape(legacy_root)}</code>。0.20.0 起不再写入，"
+            "<code>records_select</code> 仍能按旧 id 读；确认不需要后整目录删除即可。</p>"
+        )
+    return head + table + legacy
+
+
 def render_batches(batches: Sequence[Mapping[str, Any]], source: str = "") -> str:
     """The fetched batches, newest first (acceptance gap G3b).
 
@@ -276,6 +353,9 @@ def render_library(
     unclaimed_root: str = "",
     legacy: int = 0,
     legacy_root: str = "",
+    inbox_groups: Sequence[Mapping[str, Any]] = (),
+    inbox_root: str = "",
+    legacy_batches: int = 0,
 ) -> str:
     total = len(records)
     pages = max(1, (total + size - 1) // size)
@@ -345,8 +425,8 @@ def render_library(
             page, pages, total, "tab=library" + (f"&amp;q={quote(query)}" if query else ""), size
         ),
     ]
-    tail = _render_unclaimed(pending, unclaimed_root, legacy, legacy_root) + render_batches(
-        batches, batches_root
+    tail = _render_unclaimed(pending, unclaimed_root, legacy, legacy_root) + render_inbox(
+        inbox_groups, inbox_root, batches, batches_root, legacy_batches
     )
     if not rows:
         head.append('<p class="hint">没有匹配的条目。</p>')
@@ -619,6 +699,7 @@ def render_confirm(
     action: str = "/do/clean",
     heading: str = "确认删除",
     note: str = "",
+    extra_hidden: Mapping[str, str] | None = None,
 ) -> str:
     listing = "".join(
         f"<tr><td><code>{escape(str(item['path']))}</code></td>"
@@ -633,14 +714,18 @@ def render_confirm(
     hidden = "".join(
         f'<input type="hidden" name="slugs" value="{escape(str(item["slug"]))}">' for item in items
     )
+    extra = "".join(
+        f'<input type="hidden" name="{escape(name)}" value="{escape(value)}">'
+        for name, value in (extra_hidden or {}).items()
+    )
     body = f"""<h2>{escape(heading)}</h2>
-<p class="hint">以下路径将被永久删除，无法恢复；文献可重新抓取。</p>
+<p class="hint">以下内容将被永久删除，无法恢复。</p>
 <p class="hint">{escape(note)}</p>
-<table><thead><tr><th>绝对路径</th><th class="num">占用</th></tr></thead>
+<table><thead><tr><th>位置</th><th class="num">占用</th></tr></thead>
 <tbody>{listing}{refused}</tbody></table>
 <p class="hint">合计 {len(list(items))} 项 · {human_bytes(total_bytes)}。</p>
 <form method="post" action="{action}">
-{hidden}<input type="hidden" name="confirm" value="DELETE">
+{hidden}{extra}<input type="hidden" name="confirm" value="DELETE">
 <div class="toolbar"><button class="primary">确认删除 {len(list(items))} 项</button>
 <a href="/?tab=clean"><button type="button">取消</button></a></div>
 </form>"""
