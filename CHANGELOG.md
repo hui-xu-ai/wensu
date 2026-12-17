@@ -20,7 +20,7 @@ Versioning: [Semantic Versioning](https://semver.org/).
 - 用 rc.3 同款 MCP 客户端 SDK（`@modelcontextprotocol/client` 2.2.0）对真实 `wensu serve`
   握手，看到 `serverInfo.version = 0.20.4` 与 `library / page_read / records_select / wos_fetch`
   四个工具；只读调用 `library(action="list" / "pending")` 正常，未消耗检索额度。
-- `scripts/check-bundle-compat.py` 在安装本版后应读本机 asar 得到 `verdict: OK`；
+- `scripts/check-bundle-compat.py` 读本机 asar 得到 `verdict: OK`（0.20.5 ↔ `0.3.0-rc.3`）；
   市场索引在新版实际发布可见后补 `engines.dsh: 0.3.0-rc.3`（不预填未发布版本）。
 
 ## [0.20.4] - 2026-12-14
@@ -6740,6 +6740,5 @@ accepted now fail loudly.
 - ADRs 0001-0004: microkernel, read-only, native bridge, risk stop.
 - JSON schemas for records and MCP tools.
 - CNKI channel manifest (site version 2026.10), implementation pending.
-
 
 
