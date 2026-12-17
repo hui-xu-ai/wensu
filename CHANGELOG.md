@@ -4,6 +4,25 @@ All notable changes to this project are documented here.
 Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 Versioning: [Semantic Versioning](https://semver.org/).
 
+## [0.20.5] - 2026-12-17
+
+### Fixed — bundle 重新钉到 DSH 0.3.0-rc.3，升版后恢复四个 wensu 工具
+
+桌面端现在是 `0.3.0-rc.3`，0.20.4 的 bundle 钉的是 `0.3.0-rc.1`：插件管理里仍是
+`enabled: false` + `error.code: incompatible-version`、`rows: []`，四个 `mcp__wensu__*`
+工具没有挂载，而 `wensu` 命令本身正常。这是 ADR 0017 的精确 peer 配对，不是检索或桥接故障。
+
+- `@deepseek-ai/dsh-mcp-client` 与 `engines.dsh` 一起精确改为 `0.3.0-rc.3`；两者相等由
+  `tests/unit/test_bundle_pin_matches.py` 守护。没有新增或放宽版本范围。
+- 先核对 rc.3 的 `StdioSchema`：仍接受 `transport: stdio`、`serverName`、`command`、`args`、
+  `toolCallTimeoutMs`、`failOnStartupError`；工具公开名仍是 `mcp__<serverName>__<rawName>`。
+  `cordis.patch.yml` 与检索、桥接、文献库代码均未改。
+- 用 rc.3 同款 MCP 客户端 SDK（`@modelcontextprotocol/client` 2.2.0）对真实 `wensu serve`
+  握手，看到 `serverInfo.version = 0.20.4` 与 `library / page_read / records_select / wos_fetch`
+  四个工具；只读调用 `library(action="list" / "pending")` 正常，未消耗检索额度。
+- `scripts/check-bundle-compat.py` 在安装本版后应读本机 asar 得到 `verdict: OK`；
+  市场索引在新版实际发布可见后补 `engines.dsh: 0.3.0-rc.3`（不预填未发布版本）。
+
 ## [0.20.4] - 2026-12-14
 
 ### Fixed — 界面还有三处"能做事但没入口 / 状态说不清"
@@ -6721,7 +6740,6 @@ accepted now fail loudly.
 - ADRs 0001-0004: microkernel, read-only, native bridge, risk stop.
 - JSON schemas for records and MCP tools.
 - CNKI channel manifest (site version 2026.10), implementation pending.
-
 
 
 

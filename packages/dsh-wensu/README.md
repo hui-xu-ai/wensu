@@ -64,6 +64,10 @@ bundle 显示 `enabled: true` 但带 `error.code: incompatible-version`、`rows:
 改为 `0.3.0-rc.1`；新客户端的 `StdioConfig` 键与 `mcp__<serverName>__<rawName>` 命名都没变，
 所以 `cordis.patch.yml` 未改一行。
 
+**第五次实测**（2026-12-17，DSH 0.3.0-rc.3）：0.20.4 仍钉 `0.3.0-rc.1`，插件管理里又是
+`enabled: false` + `error.code: incompatible-version`、`rows: []`。0.20.5 起改为 `0.3.0-rc.3`；
+rc.3 的 stdio 配置键与工具命名未变，`cordis.patch.yml` 仍无需改动。
+
 **DSH 每次升版，本 bundle 都要跟一个同版本的发行**——这不是疏忽，是精确 peer 的必然结果。
 不确定该装哪一版时，在仓库里跑 `python scripts/check-bundle-compat.py`，它会读出本机 DSH
 版本并告诉你可用的 bundle 版本。
@@ -83,7 +87,7 @@ wensu status       # bridge_ready: true 才表示整条链路通了
 
 在 DSH 的插件管理入口（桌面端 Plugins 页面，或在 Creator 会话里让 agent 调用
 `plugin_manager`）安装这个目录。安装时 DSH 会解析并安装本 bundle 声明的
-`@deepseek-ai/dsh-mcp-client`（0.19.24 = `0.3.0-rc.1`，与 DSH 版本必须一致），不需要手工
+`@deepseek-ai/dsh-mcp-client`（0.20.5 = `0.3.0-rc.3`，与 DSH 版本必须一致），不需要手工
 复制 `node_modules`，也不要手工编辑 profile 的 `cordis.patch.yml`。
 
 安装完成后**完全重启 DSH**，新会话中应出现这四个工具：
