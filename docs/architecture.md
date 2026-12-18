@@ -251,4 +251,5 @@ server ──TCP 127.0.0.1:<port>──▶ native-host ──stdio──▶ exte
 | [0006](adr/0006-no-third-party-ingest.md) | 不做第三方题录入库 |
 | [0012](adr/0012-bridge-threat-model.md) | 桥的威胁模型与宿主任信边界 |
 | [0016](adr/0016-wos-global-site-bibtex.md) | 全球站用 BibTeX 导出取数，影响因子改由本地 JCR 库提供 |
-| [0017](adr/0017-bundle-exact-pin.md) | DSH bundle 对插件依赖与 DSH 版本都做精确锁定 |
+| [0017](adr/0017-bundle-exact-pin.md) | DSH bundle 对插件依赖与 DSH 版本都做精确锁定（由 0046 取代） |
+| [0046](adr/0046-host-provided-mcp-client.md) | bundle 不携带 mcp-client，宿主自带；engines.dsh 用真实兼容范围 |

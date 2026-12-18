@@ -37,16 +37,17 @@ bundle 提供的工具有哪些，取决于装的那份 `wensu` 认不认渠道�
 
 ## 前置
 
-DSH **版本必须与本 bundle 的依赖对齐**，且是**精确对应**而非"某版本以上"。
+**从 0.20.6 起，DSH 运行时自带的 `@deepseek-ai/dsh-mcp-client` 负责加载本 bundle 的行。**
+本 bundle 不声明这个依赖或任何 `@deepseek-ai/dsh*` 核心包；`engines.dsh` 是兼容范围
+`^0.3.0-rc.4`：当前验证的 rc.4 与后续 0.3.x 小版本在范围内（预发布号参与匹配），0.4 或下一次
+主版本升级不在范围内。运行时客户端带有与它同版的 DSH 核心 peers；把它作为私有依赖随 bundle
+固定安装，就会把 wensu 又绑回每个 DSH rc 都要发版的循环。
 
-`@deepseek-ai/dsh-mcp-client` 对 DSH 的核心包声明的 peer 是**精确版本**（`dsh-llm`、`dsh-tools`、
-`dsh-scope`、`dsh-timeout`、`dsh-subprocess`、`dsh-attachment`、`dsh-credentials`、
-`dsh-mcp-resources`、`dsh-system-prompt` 各要求同一个完整版本号）。DSH 在导入插件行前会把这组
-peer 与运行时比较，**任何一条不满足，整行就被拒**——表现是 MCP 静默不上线、工具不出现，
-而 `wensu` 命令本身完全正常。
+可用 `python scripts/check-bundle-compat.py` 对照本机 DSH。范围通过是准入，**装完还要看行实际
+激活、工具表有 `mcp__wensu__*` 且实际调用成功**。旧版 0.20.5 及更早仍按私有副本精确钉，
+以下实测是那段历史；遇到因版本不予加载的旧版，先重装到 0.20.6 或更新，不要只改版本声明。
 
-因为 `engines.dsh` 也写成了同一个精确版本，DSH 会在版本不符时**明确拒绝**这个 bundle，
-而不是让它装上去再静默失效。
+**历史实测（私有副本精确钉时期）**
 
 **实测**（2026-11-11，DSH 0.2.2-rc.2）：bundle 0.12.45 钉的是 `dsh-mcp-client@0.2.2-rc.1`，
 升级 DSH 后 `mcp-scholar-search` 行状态为 `inactive`、宿主工具列表里没有任何 wensu 工具；
@@ -68,9 +69,10 @@ bundle 显示 `enabled: true` 但带 `error.code: incompatible-version`、`rows:
 `enabled: false` + `error.code: incompatible-version`、`rows: []`。0.20.5 起改为 `0.3.0-rc.3`；
 rc.3 的 stdio 配置键与工具命名未变，`cordis.patch.yml` 仍无需改动。
 
-**DSH 每次升版，本 bundle 都要跟一个同版本的发行**——这不是疏忽，是精确 peer 的必然结果。
-不确定该装哪一版时，在仓库里跑 `python scripts/check-bundle-compat.py`，它会读出本机 DSH
-版本并告诉你可用的 bundle 版本。
+在私有副本时期，DSH 每次升版都要跟一个同版本 bundle。0.20.6 起取消这一耦合：**只有当真实
+接口契约或声明范围不再接受新版 DSH 时才需要适配**，不再因为版本号从 rc.N 变到 rc.N+1 发一版 wensu。
+若旧版在 profile 留有私有客户端副本，`<profile>/node_modules` 的同名副本可能优先于 DSH 内置；
+升级时先移除旧 bundle 再安装新版，并用实际激活/工具调用确认来源。
 
 `wensu` 命令必须在 DSH 进程的 PATH 上，浏览器侧也要装一次：
 
@@ -86,9 +88,8 @@ wensu status       # bridge_ready: true 才表示整条链路通了
 ## 安装
 
 在 DSH 的插件管理入口（桌面端 Plugins 页面，或在 Creator 会话里让 agent 调用
-`plugin_manager`）安装这个目录。安装时 DSH 会解析并安装本 bundle 声明的
-`@deepseek-ai/dsh-mcp-client`（0.20.5 = `0.3.0-rc.3`，与 DSH 版本必须一致），不需要手工
-复制 `node_modules`，也不要手工编辑 profile 的 `cordis.patch.yml`。
+`plugin_manager`）安装这个目录。0.20.6 起 DSH 使用其运行时自带的 `@deepseek-ai/dsh-mcp-client`，
+不需要手工复制 `node_modules`，也不要手工编辑 profile 的 `cordis.patch.yml`。
 
 安装完成后**完全重启 DSH**，新会话中应出现这四个工具：
 

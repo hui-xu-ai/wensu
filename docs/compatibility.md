@@ -53,13 +53,18 @@ PROTOCOL_VERSION = 1
 bundle 不含检索代码，它只让 DSH 启动 `wensu serve --stdio`。统一版本号之后，
 bundle 与 `wensu` 同号，装的时候看到数字不一致就是装错了。
 
-**bundle 与 DSH 之间不是区间，是一一对应。** `@deepseek-ai/dsh-mcp-client` 对十个核心包
-声明的 peer 是精确版本，因此 `dsh-wensu` 的依赖与 `engines.dsh` 都钉死在同一个 DSH 版本上
-（0.20.5 → `0.3.0-rc.3`，0.19.22 → `0.3.0-rc.1`，0.17.11 → `0.2.2-rc.5`，0.12.57 → `0.2.2-rc.3`，
-0.12.56 → `0.2.2-rc.2`）。装错配对的后果是
-`plugin_manager` 里的 bundle 带 `error.code: incompatible-version`、`rows: []`、
-`mcp__wensu__*` 一个都不出现，而 `wensu` 命令本身完全正常。占错版本时用
-`python scripts/check-bundle-compat.py` 判断该装哪一版。
+**从 0.20.6 起，bundle 只声明兼容范围，客户端由 DSH 运行时提供。** `dsh-wensu` 不声明
+`@deepseek-ai/dsh-mcp-client`（也不带其他 `@deepseek-ai/dsh*` 核心依赖）；补丁仍插入
+`mcp-scholar-search` 行，由 DSH 随版本自带的客户端加载。`engines.dsh` 是有下界、有上界的
+SemVer 范围，当前为 `^0.3.0-rc.4`（允许 `0.3.0-rc.4` 及后续 0.3.x 与稳定版，不含 0.4 或下一主版本）。
+预发布号参与匹配。因此同一 0.3 线内的小更新不再需要每版重发 wensu；真实契约变化才升级范围并适配。
+
+旧版 0.20.5 及更早曾把 `dsh-mcp-client` 声明为私有依赖并精确钉住（`0.3.0-rc.3`、`0.3.0-rc.1`、
+`0.2.2-rc.5`…）；这些版本仍受旧约束。不能只松 `engines.dsh` 而保留私有副本，否则仍会被客户端
+精确 peers 拒绝。新版若 `engines.dsh` 不接受当前版本，DSH 的 `plugin_manager` 会报
+`error.code: incompatible-version`、`rows: []`，而 `wensu` 命令本身可能正常。用
+`python scripts/check-bundle-compat.py` 对照本机 DSH；它检查范围且拒绝仍带私有客户端声明的 bundle。
+**范围通过只是准入资格**：还要看当前 Host 的行已激活和工具实际可用。
 
 ## 自查
 
@@ -82,7 +87,7 @@ wensu status
 | `bridge_ready: false` | 宿主没连上，或协议版本不匹配 | 先看 `status.bridge.remediation`；再看 `status.bridge.log_path` 指向的日志 |
 | `channels` 少一个 | 渠道目录缺失或 manifest 被拒 | 检查 `channels/*/manifest.json` |
 | `version` 与扩展详情页不一致 | 装的是不同批次 | 重装配套的那一套 |
-| 工具在 DSH 里没出现 | bundle 与 DSH 版本不配对，整行被拒 | 看 `plugin_manager` 里该 bundle 的 `error.code`（`incompatible-version` = 钉的 DSH 版本不对）；用 `scripts/check-bundle-compat.py` 查该装哪一版 |
+| 工具在 DSH 里没出现 | DSH 不在 bundle 的兼容范围、仍带私有客户端副本，或运行时启动失败 | 看 `plugin_manager` 的 bundle / 行状态与 `error.code`；用 `scripts/check-bundle-compat.py` 核对范围与宿主提供形态 |
 
 ### 版本号不一致时，哪些情况真有问题
 

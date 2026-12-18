@@ -4,6 +4,26 @@ All notable changes to this project are documented here.
 Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 Versioning: [Semantic Versioning](https://semver.org/).
 
+## [0.20.6] - 2026-12-19
+
+### Changed — DSH 自带 MCP 客户端，wensu 不再随每个 DSH rc 升版
+
+DSH 0.3.0-rc.4 只把 `dsh-mcp-client` 的符号版本往上挪了一个 rc；0.20.5 的确切 `0.3.0-rc.3`
+依赖因而又在激活前被 `incompatible-version` 拦下。`engines.dsh` 本身靠版本号匹配救不了
+客户端精确 peer，关键是把客户端供给方换对（ADR-0046）。
+
+- bundle 是配置型宿主：不声明 `@deepseek-ai/dsh-mcp-client` 或任何 DSH 核心依赖；
+  `engines.dsh` 为 `^0.3.0-rc.4`。DSH 自带的同版客户端注册 `mcp__wensu__*`，工具行和
+  配置不变，不重写桥接/检索/文献库代码。
+- `scripts/check-bundle-compat.py` 在相同语义（含 prerelease）下判断范围，并对仍自带
+  私有客户端的 bundle 报 MISMATCH；历史确切钉版本只用于记录。市场候选只列确认采用宿主
+  提供客户端的新版本，旧版宽松条目不会被误认成兼容。
+- 测试改为盯住“无私有副本声明、真实范围、补丁形状”。实机验证在隔离 rc.4 Host：
+  加载安装 asar 里的 rc.4 profile-boot，`ctx.tools` 可见 `mcp__wensu__*`；经 Host 执行器调用
+  `library(action="list", limit=1)` 返回 ok，用的是隔离库目录，不消耗检索额度。
+- 维护版同号发到四个产物（Python、扩展、native host、DSH bundle）；升级安装需要重新
+  装 bundle 并清理旧版留在 profile 的私有客户端副本，不能只重启。
+
 ## [0.20.5] - 2026-12-17
 
 ### Fixed — bundle 重新钉到 DSH 0.3.0-rc.3，升版后恢复四个 wensu 工具
@@ -6740,5 +6760,3 @@ accepted now fail loudly.
 - ADRs 0001-0004: microkernel, read-only, native bridge, risk stop.
 - JSON schemas for records and MCP tools.
 - CNKI channel manifest (site version 2026.10), implementation pending.
-
-

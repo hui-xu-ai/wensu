@@ -16,13 +16,14 @@ the package — run `wensu setup`, then reload the extension.
 Install `@hui-xu-ai/dsh-wensu` from the plugin market (or through `plugin_manager`);
 it is a config-only bundle that mounts `@deepseek-ai/dsh-mcp-client` for you.
 
-**A bundle works on exactly one DSH build.** The MCP client declares its peers at exact
-versions, so the bundle's dependency and `engines.dsh` are pinned to a single release —
-0.12.57 pins `0.2.2-rc.3`, 0.12.56 pins `0.2.2-rc.2`, and so on. The wrong pair is refused at
-install/activation time (`error.code: incompatible-version` in the bundle list), the row never
-mounts, and no tools appear while `wensu` itself keeps working. Run
-`python scripts/check-bundle-compat.py` to see which bundle the installed DSH needs. **Every
-DSH release needs a matching bundle release** — that is the price of exact peers.
+**Since 0.20.6 the DSH runtime supplies the MCP client.** The bundle does not declare a private
+`@deepseek-ai/dsh-mcp-client` dependency; its patch inserts the `mcp-scholar-search` row and
+DSH loads it with the client shipped in that runtime. `engines.dsh` is a bounded range:
+`^0.3.0-rc.4` currently accepts rc.4 and later 0.3 releases, and excludes 0.4 or a new major.
+The same range semantics (with prereleases) are used by DSH and `scripts/check-bundle-compat.py`.
+Eligibility is not activation: check that the row is active and the tools work. Old releases
+through 0.20.5 declared a private client pinned to one DSH build; only those old releases need
+the per-build pin. If the Host version or a real client contract changes, re-check and adapt.
 
 `wensu` must still be on the PATH of the DSH process. Tools show up as
 `mcp__wensu__{search,detail,detail_many,export,status}`.

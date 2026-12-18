@@ -1,6 +1,6 @@
 # 0017 · DSH bundle 对插件依赖与 DSH 版本都做精确锁定
 
-**状态**：已接受（2026-11-11）
+**状态**：已被 [ADR-0046](0046-host-provided-mcp-client.md) 取代（2026-12-18）
 **取代**：ADR 0013 中"bundle 的 `engines.dsh` 用范围表达兼容"的做法
 **触发**：DSH 升级到 `0.2.2-rc.2` 后，wensu 的 MCP 工具从宿主工具列表里消失
 
