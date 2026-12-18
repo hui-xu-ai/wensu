@@ -8,6 +8,7 @@ used to compare two strings for equality, which rejects every compatible patch.
 from __future__ import annotations
 
 import importlib.util
+import json
 import sys
 from pathlib import Path
 from types import ModuleType
@@ -97,9 +98,26 @@ def test_local_probe_rejects_an_older_or_future_line(
 
 
 def test_market_history_does_not_call_private_client_releases_host_provided(
-    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], tmp_path: Path
 ) -> None:
     checker = _module()
+    checker.MARKET = tmp_path / "market.json"
+    checker.MARKET.write_text(
+        json.dumps(
+            {
+                "plugins": [
+                    {
+                        "versions": [
+                            {"version": "0.12.54", "engines": {"dsh": ">=0.2.2-rc.1 <0.3.0"}},
+                            {"version": "0.4.5", "engines": {"dsh": ">=0.3.0-rc.1 <0.4.0"}},
+                            {"version": "0.20.5", "engines": {"dsh": "0.3.0-rc.3"}},
+                        ]
+                    }
+                ]
+            }
+        ),
+        encoding="utf-8",
+    )
     monkeypatch.setattr(sys, "argv", [str(CHECKER), "--dsh-version", "0.3.0-rc.4"])
     assert checker.main() == 0
     output = capsys.readouterr().out
@@ -108,10 +126,33 @@ def test_market_history_does_not_call_private_client_releases_host_provided(
     assert "0.12.54" not in summary and "0.4.5" not in summary and "0.20.5" not in summary
 
 
-def test_a_host_provided_market_range_would_match() -> None:
+def test_a_host_provided_market_range_would_match(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], tmp_path: Path
+) -> None:
     checker = _module()
     assert checker._released_after("0.20.6")
     assert checker._released_after("0.21.0")
     assert not checker._released_after("0.20.5")
     assert not checker._released_after("garbage")
     assert checker.satisfies("0.3.0-rc.5", "^0.3.0-rc.4")
+    checker.MARKET = tmp_path / "market.json"
+    checker.MARKET.write_text(
+        json.dumps(
+            {
+                "plugins": [
+                    {
+                        "versions": [
+                            {"version": "0.20.6", "engines": {"dsh": "^0.3.0-rc.4"}},
+                            {"version": "0.12.54", "engines": {"dsh": ">=0.2.2-rc.1 <0.3.0"}},
+                        ]
+                    }
+                ]
+            }
+        ),
+        encoding="utf-8",
+    )
+    monkeypatch.setattr(sys, "argv", [str(CHECKER), "--dsh-version", "0.3.0-rc.4"])
+    assert checker.main() == 0
+    summary = capsys.readouterr().out.split("published with a host-provided client for DSH", 1)[1]
+    assert "0.20.6" in summary
+    assert "0.12.54" not in summary
