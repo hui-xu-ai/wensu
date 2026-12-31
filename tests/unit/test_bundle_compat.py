@@ -24,12 +24,12 @@ def test_the_host_supplies_the_mcp_client_not_the_bundle() -> None:
         )
 
 
-def test_the_supported_host_line_is_a_semver_range_starting_at_rc4() -> None:
+def test_the_supported_host_line_is_a_semver_range_covering_rc4_and_rc2() -> None:
     engine = BUNDLE["engines"]["dsh"]
 
-    assert engine == "^0.3.0-rc.4", (
-        "this release is verified against DSH 0.3.0-rc.4; the caret admits later "
-        "0.3 builds, not 0.4 or another major line"
+    assert engine == "^0.3.0-rc.4 || ^0.4.0-rc.2", (
+        "this release is verified against DSH 0.3.0-rc.4 and 0.4.0-rc.2; the two carets "
+        "keep the verified prerelease lines without admitting 0.5 or another major line"
     )
 
 

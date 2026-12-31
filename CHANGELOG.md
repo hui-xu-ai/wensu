@@ -4,6 +4,21 @@ All notable changes to this project are documented here.
 Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 Versioning: [Semantic Versioning](https://semver.org/).
 
+## [0.20.7] - 2027-01-01
+
+### Changed — bundle 兼容范围加入 DSH 0.4.0-rc.2，保留 0.3 线兼容
+
+DSH 0.4.0-rc.2 自带 `@deepseek-ai/dsh-mcp-client@0.4.0-rc.2`，但旧 `engines.dsh: ^0.3.0-rc.4`
+仍不允许 0.4，插件管理器在激活前返回 `incompatible-version`、`rows: []`。
+
+- 兼容核心只改 `packages/dsh-wensu/package.json` 的 `engines.dsh` 为
+  `^0.3.0-rc.4 || ^0.4.0-rc.2`，范围包含已验证的 0.3.0-rc.4 线和当前 0.4.0-rc.2 线；
+  不声明私有 `dsh-mcp-client`，不改补丁、检索/桥接/文献库业务代码或浏览器桥协议。
+- 兼容性自检与 bundle 形态测试更新为同时接受 rc.4 与 rc.2，并拒绝 0.3.0-rc.3、
+  0.4.0-rc.1 与 0.5.0-rc.1。rc.2 实际 stdio schema 与工具命名不变，补丁和工具参数未改。
+- 同号发到四个发行物（Python、扩展、native host、DSH bundle），只做版本记账；只对已验证的
+  宿主线声明兼容，下一主版本不在范围内。
+
 ## [0.20.6] - 2026-12-19
 
 ### Changed — DSH 自带 MCP 客户端，wensu 不再随每个 DSH rc 升版

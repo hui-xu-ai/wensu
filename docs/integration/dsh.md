@@ -19,7 +19,9 @@ it is a config-only bundle that mounts `@deepseek-ai/dsh-mcp-client` for you.
 **Since 0.20.6 the DSH runtime supplies the MCP client.** The bundle does not declare a private
 `@deepseek-ai/dsh-mcp-client` dependency; its patch inserts the `mcp-scholar-search` row and
 DSH loads it with the client shipped in that runtime. `engines.dsh` is a bounded range:
-`^0.3.0-rc.4` currently accepts rc.4 and later 0.3 releases, and excludes 0.4 or a new major.
+`^0.3.0-rc.4 || ^0.4.0-rc.2` since 0.20.7 accepts rc.4 and later 0.3 releases, plus rc.2 and
+later 0.4 releases, and excludes the next major. Other host release lines are not declared
+compatible.
 The same range semantics (with prereleases) are used by DSH and `scripts/check-bundle-compat.py`.
 Eligibility is not activation: check that the row is active and the tools work. Old releases
 through 0.20.5 declared a private client pinned to one DSH build; only those old releases need

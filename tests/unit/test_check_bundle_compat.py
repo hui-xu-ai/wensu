@@ -74,24 +74,25 @@ def test_exact_legacy_market_entries_still_compare() -> None:
     assert checker.satisfies("0.3.0-rc.4", "^0.3.0-rc.4 || >=0.4.0")
 
 
-def test_local_probe_accepts_rc4_after_migration(
+def test_local_probe_accepts_rc4_and_rc2(
     monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
     checker = _module()
-    monkeypatch.setattr(sys, "argv", [str(CHECKER), "--dsh-version", "0.3.0-rc.4"])
-    exit_code = checker.main()
-    output = capsys.readouterr().out
-    assert exit_code == 0, output
-    assert "provided by DSH runtime" in output
-    assert "^0.3.0-rc.4" in output
-    assert "verdict: OK" in output
+    for version in ("0.3.0-rc.4", "0.4.0-rc.2"):
+        monkeypatch.setattr(sys, "argv", [str(CHECKER), "--dsh-version", version])
+        exit_code = checker.main()
+        output = capsys.readouterr().out
+        assert exit_code == 0, output
+        assert "provided by DSH runtime" in output
+        assert "^0.3.0-rc.4 || ^0.4.0-rc.2" in output
+        assert "verdict: OK" in output
 
 
 def test_local_probe_rejects_an_older_or_future_line(
     monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
     checker = _module()
-    for version in ("0.3.0-rc.3", "0.4.0-rc.1"):
+    for version in ("0.3.0-rc.3", "0.4.0-rc.1", "0.5.0-rc.1"):
         monkeypatch.setattr(sys, "argv", [str(CHECKER), "--dsh-version", version])
         assert checker.main() == 1, version
         assert "verdict: MISMATCH" in capsys.readouterr().out
